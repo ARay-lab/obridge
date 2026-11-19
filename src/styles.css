@@ -23,6 +23,24 @@
 /* =========================================================== */
 /* UI 样式                                                      */
 /* =========================================================== */
+.modal.obridge-preview-modal {
+  width: min(880px, 94vw);
+  max-width: 94vw;
+  height: 90vh;
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  padding: 20px;
+  border-radius: 16px;
+  border: 1px solid var(--background-modifier-border);
+}
+.obridge-preview-modal .modal-title { flex-shrink: 0; font-size: 16px; font-weight: 600; letter-spacing: -.02em; margin-bottom: 2px; padding-right: 32px; }
+.obridge-preview-modal .modal-close-button { min-width: 32px; min-height: 32px; display: flex; align-items: center; justify-content: center; border-radius: 6px; }
+.obridge-preview-modal .obridge-preview-modal-content {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
 .note-preview {
   min-height: 100%;
   width: 100%;

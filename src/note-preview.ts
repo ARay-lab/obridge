@@ -25,17 +25,20 @@ import { uevent } from './utils';
 import { LocalFile } from './core/markdown/local-file';
 import { useRenderStore } from './store/RenderStore';
 import { usePluginStore } from './store/PluginStore';
-import { createPreview } from './ui/preview';
+import AssetsManager from './assets';
+import { createPreview } from './ui/local-preview';
 import * as ReactDOM from 'react-dom/client';
 
 
-export const VIEW_TYPE_NOTE_PREVIEW = 'note-preview';
+export const VIEW_TYPE_NOTE_PREVIEW = 'obridge-preview';
 
 export class NotePreview extends ItemView {
     preview: ReactDOM.Root | null = null;
     workspace: Workspace;
     plugin: Plugin;
     listeners?: EventRef[];
+    private visibilityObserver: IntersectionObserver | null = null;
+    private stopWindowTracking: (() => void) | null = null;
 
 
     constructor(leaf: WorkspaceLeaf, plugin: Plugin) {
@@ -53,35 +56,39 @@ export class NotePreview extends ItemView {
     }
 
     getDisplayText() {
-        return '笔记预览';
+        return 'OBridge 本地预览';
     }
 
     async onOpen() {
-        useRenderStore.getState().setNote(this.app.workspace.getActiveFile());
+        if (!useRenderStore.getState().note) {
+            useRenderStore.getState().setNote(this.app.workspace.getActiveFile());
+        }
         usePluginStore.getState().setPreviewVisible(true);
         this.listeners = [
             this.workspace.on('file-open', (file) => {
-                useRenderStore.getState().setNote(file);
+                useRenderStore.getState().followNote(file);
             }),
             this.app.vault.on("modify", (file) => {
-                useRenderStore.getState().triggerRender(file as TFile);
+                if (file.path === AssetsManager.getInstance().customNotePath) {
+                    useRenderStore.getState().setRenderVersion();
+                } else {
+                    useRenderStore.getState().triggerRender(file as TFile);
+                }
             }),
         ];
-        this.preview = createPreview(this.containerEl.children[1] as HTMLElement);
-
-        const observer = new IntersectionObserver(
-            ([entry]) => {
+        const mount = () => {
+            this.preview?.unmount();
+            this.visibilityObserver?.disconnect();
+            this.preview = createPreview(this.containerEl.children[1] as HTMLElement);
+            const win = this.containerEl.ownerDocument.defaultView!;
+            this.visibilityObserver = new win.IntersectionObserver(([entry]) => {
                 this.onVisibilityChange(entry.isIntersecting);
-            }
-        );
-
-        observer.observe(
-            this.containerEl
-        );
-
-        this.register(() => {
-            observer.disconnect();
-        });
+            });
+            this.visibilityObserver.observe(this.containerEl);
+        };
+        mount();
+        // A sidebar view can be moved into a pop-out without onOpen being called.
+        this.stopWindowTracking = this.containerEl.onWindowMigrated(mount);
 
         uevent('open');
     }
@@ -91,7 +98,15 @@ export class NotePreview extends ItemView {
     }
 
     async onClose() {
-        this.listeners?.forEach(listener => this.workspace.offref(listener));
+        this.stopWindowTracking?.();
+        this.stopWindowTracking = null;
+        this.visibilityObserver?.disconnect();
+        this.visibilityObserver = null;
+        if (this.listeners) {
+            this.workspace.offref(this.listeners[0]);
+            this.app.vault.offref(this.listeners[1]);
+        }
+        usePluginStore.getState().setPreviewVisible(false);
         LocalFile.fileCache.clear();
         this.preview?.unmount();
         this.preview = null;

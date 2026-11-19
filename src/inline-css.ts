@@ -22,6 +22,51 @@
 
 // 需要渲染进inline style的css样式
 export default `
+/* Code gutters must not inherit article-list spacing or inline-code padding.
+   Keep source lines unwrapped so both independently rendered columns stay aligned. */
+.note-to-mp .code-section[data-obridge-code-lines] {
+  font-family: Consolas, "Courier New", monospace;
+}
+.note-to-mp .code-section[data-obridge-code-lines] > ul {
+  margin: 0 !important;
+  padding: 0 !important;
+  font-size: inherit !important;
+  font-family: inherit !important;
+  line-height: inherit !important;
+  list-style: none !important;
+  align-self: flex-start;
+}
+.note-to-mp .code-section[data-obridge-code-lines] > ul > li {
+  display: block !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  font-size: inherit !important;
+  line-height: inherit !important;
+  list-style: none !important;
+}
+.note-to-mp .code-section[data-obridge-code-lines] > pre {
+  margin: 0 !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  min-width: 0;
+  font-size: inherit !important;
+  font-family: inherit !important;
+  line-height: inherit !important;
+  white-space: normal !important;
+}
+.note-to-mp .code-section[data-obridge-code-lines] > pre > code {
+  display: block !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  font-size: inherit !important;
+  font-family: inherit !important;
+  line-height: inherit !important;
+  white-space: pre !important;
+  overflow-wrap: normal !important;
+  word-break: normal !important;
+}
 .note-mpcard-wrapper {
   margin: 20px 20px;
   background-color: rgb(250, 250, 250);

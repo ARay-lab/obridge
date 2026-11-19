@@ -1,44 +1,38 @@
-name: Release Obsidian plugin
+name: Build OBridge
 
 on:
   workflow_dispatch:
-    inputs:
-      tag_name:
-        description: 'Test scenario tags'
-        required: true
-        type: string
   push:
-    tags:
-      - "*"
+    branches: [main, master]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
-
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
-          submodules: 'recursive'
-          token: ${{ secrets.CORE_PAT }}
-          fetch-depth: 0
-
-      - name: Use Node.js
-        uses: actions/setup-node@v4
+          node-version: '22'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - run: npm run package
+      - uses: actions/upload-artifact@v4
         with:
-          node-version: "20"
-
-      - name: Build plugin
-        run: |
-          npm install
-          npm run build
-          npm run download
-
-      - name: Create release
+          name: obridge-plugin
+          path: |
+            dist/*.zip
+            dist/SHA256SUMS.txt
+      - name: Create draft release for a version tag
+        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          tag="${GITHUB_REF#refs/tags/}"
-
-          gh release create "$tag" \
-            --title="$tag" \
-            --draft assets.zip main.js manifest.json styles.css
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: gh release create "$RELEASE_TAG" --draft --title "OBridge $RELEASE_TAG" dist/*.zip dist/SHA256SUMS.txt

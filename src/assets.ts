@@ -20,8 +20,7 @@
  * THE SOFTWARE.
  */
 
-import { App, PluginManifest, Notice, requestUrl, FileSystemAdapter, TAbstractFile, TFile, TFolder } from "obsidian";
-import * as zip from "@zip.js/zip.js";
+import { App, PluginManifest, Notice, FileSystemAdapter, TAbstractFile, TFile, TFolder } from "obsidian";
 import DefaultTheme from "./default-theme";
 import DefaultHighlight from "./default-highlight";
 import { NMPSettings } from "./settings";
@@ -59,19 +58,20 @@ export default class AssetsManager {
     app: App;
     defaultTheme: Theme = DefaultTheme;
     manifest: PluginManifest;
-    themes: Theme[];
-    highlights: Highlight[];
+    themes: Theme[] = [DefaultTheme, customTheme];
+    highlights: Highlight[] = [{name: '默认', url: '', css: DefaultHighlight}, {name: '自定义', url: '', css: ''}];
     assetsPath: string;
     themesPath: string;
     hilightPath: string;
     customCSS: string = '';
+    customCSSError: string = '';
     customNotePath: string = '';
     customNoteModified: number = 0;
     themeCfg: string;
     hilightCfg: string;
     iconsPath: string;
     wasmPath: string;
-    expertSettings: ExpertSettings;
+    expertSettings: ExpertSettings = defaultExpertSettings;
     isLoaded: boolean = false;
 
     private static instance: AssetsManager;
@@ -108,14 +108,15 @@ export default class AssetsManager {
         await this.loadThemes();
         await this.loadHighlights();
         await this.loadCustomCSS();
-        await this.loadExpertSettings();
+        try { await this.loadExpertSettings(); }
+        catch (error) { new Notice((error as Error).message); }
         this.isLoaded = true;
     }
 
     async loadThemes() {
         try {
             if (!await this.app.vault.adapter.exists(this.themeCfg)) {
-                new Notice('主题资源未下载，请前往设置下载！');
+                // The bundled default theme is sufficient for an offline first launch.
                 this.themes = [this.defaultTheme, customTheme];
                 return;
             }
@@ -147,24 +148,22 @@ export default class AssetsManager {
     }
 
     async loadCustomCSS() {
+        this.customCSSError = '';
+        const note = NMPSettings.getInstance().customCSSNote.trim();
+        if (!note) {
+            this.customCSS = '';
+            this.customNotePath = '';
+            this.customNoteModified = 0;
+            return;
+        }
         try {
-            const customCSSNote = NMPSettings.getInstance().customCSSNote;
-            if (customCSSNote.length == 0) {
-                this.customCSS = '';
-            }
-            else {
-                const css = await this.loadCSSFromNote(customCSSNote);
-                if (css != null) {
-                    this.customCSS = css;
-                }
-                else {
-                    new Notice(customCSSNote + '自定义CSS文件不存在！');
-                }
-                return;
-            }
+            this.customCSS = await this.loadCSSFromNote(note);
         } catch (error) {
-            console.error(error);
-            new Notice(AssetsManager.formatError(error), 30000);
+            this.customCSS = '';
+            this.customNotePath = '';
+            this.customNoteModified = 0;
+            this.customCSSError = AssetsManager.formatError(error);
+            new Notice(this.customCSSError, 10000);
         }
     }
 
@@ -178,22 +177,32 @@ export default class AssetsManager {
     }
 
     async loadCSSFromNote(note: string) {
-        const file = this.searchFile(note) as TFile;
-        if (!file) {
-            return null;
+        const input = note.trim().replace(/^\[\[([\s\S]*)\]\]$/, '$1').replace(/\\/g, '/').replace(/^\.\//, '');
+        if (!input || input.startsWith('/') || /^[a-z][a-z0-9+.-]*:/i.test(input) || input.split('/').includes('..')) {
+            throw new Error('自定义样式须使用当前仓库内的相对路径。');
         }
-
-        if (this.customNotePath === file.path && this.customNoteModified == file.stat.mtime) {
+        const adapter = this.app.vault.adapter;
+        // Exact vault paths must work before Obsidian's metadata index is ready.
+        let path = '';
+        for (const candidate of [input, ...(input.endsWith('.md') ? [] : [input + '.md'])]) {
+            if (await adapter.exists(candidate)) { path = candidate; break; }
+        }
+        let indexed: TFile | null = null;
+        if (!path) {
+            const found = this.searchFile(input);
+            if (!(found instanceof TFile)) throw new Error('找不到自定义样式笔记：' + note);
+            indexed = found;
+            path = indexed.path;
+        }
+        const stat = adapter.stat ? await adapter.stat(path) : null;
+        if (stat && stat.type !== 'file') throw new Error('自定义样式路径不是文件：' + path);
+        const modified = stat?.mtime ?? indexed?.stat.mtime;
+        if (modified !== undefined && this.customNotePath === path && this.customNoteModified === modified) {
             return this.customCSS;
         }
-
-        this.customNotePath = file.path;
-        this.customNoteModified = file.stat.mtime;
-
-        let cssContent = await this.app.vault.cachedRead(file);
-        if (!cssContent) {
-            return null;
-        }
+        // Read storage rather than cachedRead: an empty startup cache is not an empty file.
+        let cssContent = adapter.read ? await adapter.read(path) : indexed ? await this.app.vault.read(indexed) : '';
+        if (!cssContent.trim()) throw new Error('自定义样式笔记内容为空：' + path);
         cssContent = removeFrontMatter(cssContent);
         
         let isExplicitLess = /```[\s]*less[\s]*/gi.test(cssContent);
@@ -201,6 +210,7 @@ export default class AssetsManager {
         cssContent = cssContent.replace(/```[\s]*css[\s]*/gi, '')
                                .replace(/```[\s]*less[\s]*/gi, '')
                                .replace(/```/g, '');
+        if (!cssContent.trim()) throw new Error('自定义样式笔记没有 CSS / LESS 内容：' + path);
 
         if (isExplicitLess || this.isLessCode(cssContent)) {
             this.customCSS = await compileCSS(cssContent);
@@ -208,6 +218,9 @@ export default class AssetsManager {
             this.customCSS = cssContent;
         }
         
+        // Cache only successfully compiled styles; failed edits must be retryable.
+        this.customNotePath = path;
+        this.customNoteModified = modified ?? 0;
         return this.customCSS;
     }
 
@@ -245,32 +258,23 @@ export default class AssetsManager {
         return false;
     }
 
-    async loadExpertSettings() {
+    expertSettingsError = '';
+    async loadExpertSettings(): Promise<ExpertSettings> {
+        this.expertSettings = { ...defaultExpertSettings, frontmatter: { ...defaultExpertSettings.frontmatter } };
+        this.expertSettingsError = '';
+        const note = NMPSettings.getInstance().expertSettingsNote.trim();
+        if (!note) return this.expertSettings;
         try {
-            const note = NMPSettings.getInstance().expertSettingsNote;
-            if (note != '') {
-                const file = this.searchFile(note) as TFile;
-                if (file) {
-                    let content = await this.app.vault.cachedRead(file);
-                    if (content) {
-                        this.expertSettings = expertSettingsFromString(content);
-                    }
-                    else {
-                        this.expertSettings = defaultExpertSettings;
-                        new Notice(note + '专家设置文件内容为空！');
-                    }
-                }
-                else {
-                    this.expertSettings = defaultExpertSettings;
-                    new Notice(note + '专家设置不存在！');
-                }
-            }
-            else {
-                this.expertSettings = defaultExpertSettings;
-            }
+            const file = this.searchFile(note);
+            if (!(file instanceof TFile)) throw new Error('找不到专家设置笔记：' + note);
+            const content = await this.app.vault.read(file);
+            if (!content?.trim()) throw new Error('专家设置笔记为空：' + note);
+            const settings = expertSettingsFromString(content);
+            this.expertSettings = settings;
+            return settings;
         } catch (error) {
-            console.error(error);
-            new Notice('读取专家设置失败！');
+            this.expertSettingsError = (error as Error).message;
+            throw new Error(this.expertSettingsError);
         }
     }
 
@@ -280,7 +284,7 @@ export default class AssetsManager {
             const customHighlight = {name: '自定义', url: '', css: ''}; 
             this.highlights = [defaultHighlight, customHighlight];
             if (!await this.app.vault.adapter.exists(this.hilightCfg)) {
-                new Notice('高亮资源未下载，请前往设置下载！');
+                // The bundled default highlight is always available.
                 return;
             }
 
@@ -347,11 +351,6 @@ export default class AssetsManager {
         }
     }
 
-    getThemeURL() {
-        const version = this.manifest.version;
-        return `https://github.com/sunbooshi/note-to-mp/releases/download/${version}/assets.zip`;
-    }
-
     async getStyle() {
         const file = this.app.vault.configDir + '/plugins/' + this.manifest.id + '/styles.css';
         if (!await this.app.vault.adapter.exists(file)) {
@@ -365,48 +364,8 @@ export default class AssetsManager {
     }
 
     async downloadThemes() {
-        try {
-            if (await this.app.vault.adapter.exists(this.themeCfg)) {
-                new Notice('主题资源已存在！')
-                return;
-            }
-            const res = await requestUrl(this.getThemeURL());
-            const data = res.arrayBuffer;
-            await this.unzip(new Blob([data]));
-            await this.loadAssets();
-            new Notice('主题下载完成！');
-        } catch (error) {
-            console.error(error);
-            await this.removeThemes();
-            new Notice('主题下载失败, 请检查网络！');
-        }
-    }
-
-    async unzip(data:Blob) {
-        const zipFileReader = new zip.BlobReader(data);
-        const zipReader = new zip.ZipReader(zipFileReader);
-        const entries = await zipReader.getEntries();
-
-        if (!await this.app.vault.adapter.exists(this.assetsPath)) {
-            await this.app.vault.adapter.mkdir(this.assetsPath);
-        }
-
-        for (const entry of entries) {
-            if (entry.directory) {
-                const dirPath = this.assetsPath + entry.filename;
-                await this.app.vault.adapter.mkdir(dirPath);
-            }
-            else {
-                const filePath = this.assetsPath + entry.filename;
-                const blobWriter = new zip.Uint8ArrayWriter();
-                if (entry.getData) {
-                    const data = await entry.getData(blobWriter);
-                    await this.app.vault.adapter.writeBinary(filePath, data.buffer as ArrayBuffer);
-                }
-            }
-        }
-
-        await zipReader.close();
+        // Legacy settings compatibility: assets ship with OBridge, never fetch upstream.
+        new Notice('主题和高亮随 OBridge 安装包提供；资源缺失时请重新解压完整安装包。');
     }
 
     async removeThemes() {
@@ -447,17 +406,19 @@ export default class AssetsManager {
 
     searchFile(nameOrPath: string, base: TFile|null = null): TAbstractFile | null {
         // 先按相对路径或者当前目录下找
-        let file = this.app.metadataCache.getFirstLinkpathDest(nameOrPath, base ? base.path : '');
+        let file: TAbstractFile | null = this.app.metadataCache.getFirstLinkpathDest(nameOrPath, base ? base.path : '');
         if (file) {
             return file;
         }
 
         const vault= this.app.vault;
-        const attachmentFolderPath = vault.config.attachmentFolderPath || '';
+        const attachmentFolderPath = (vault as typeof vault & {
+            config?: { attachmentFolderPath?: string };
+        }).config?.attachmentFolderPath || '';
         let localPath = nameOrPath;
 
         // 在根目录查找
-        file = vault.getFileByPath(nameOrPath);
+        file = vault.getAbstractFileByPath(nameOrPath);
         if (file) {
             return file; 
         }
@@ -465,7 +426,7 @@ export default class AssetsManager {
         // 从附件文件夹查找
         if (attachmentFolderPath != '') {
             localPath = attachmentFolderPath + '/' + nameOrPath;
-            file = vault.getFileByPath(localPath)
+            file = vault.getAbstractFileByPath(localPath)
             if (file) {
                 return file;
             }
@@ -474,9 +435,9 @@ export default class AssetsManager {
         // 最后查找所有文件，这里只需要判断文件名
         const files = vault.getAllLoadedFiles();
         for (let f of files) {
-            if (f instanceof TFolder) continue
-            file = f as TFile;
-            if (file.basename === nameOrPath || file.name === nameOrPath) {
+            if (!(f instanceof TFile)) continue;
+            file = f;
+            if (f.basename === nameOrPath || f.name === nameOrPath) {
                 return f;
             }
         }

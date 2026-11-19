@@ -21,15 +21,10 @@
  */
 
 import { parseYaml } from "obsidian";
+import { requireWidget } from "./local-widgets";
 
 export interface ExpertSettings {
-  render?: {
-    h1?: string | number | object;
-    h2?: string | number | object;
-    h3?: string | number | object;
-    code?: number;
-    callout?: object | undefined;
-  },
+  render?: Partial<Record<'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6' | 'code', string>> & { callout?: Record<string, string> },
   frontmatter: {
     title: string;
     author: string;
@@ -68,17 +63,40 @@ export const defaultExpertSettings: ExpertSettings = {
   }
 };
 
+function mapping(value: unknown, path: string): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(path + ' 必须是 YAML 映射。');
+  return value as Record<string, unknown>;
+}
+
 export function expertSettingsFromString(content: string): ExpertSettings {
-  content = content.replace(/```yaml/gi, '').replace(/```/g, '');
-  let parsed = parseYaml(content) as Partial<ExpertSettings>;
-  if (!parsed || typeof parsed !== 'object') {
-    parsed = {};
-  }
-  return {
-    render: parsed.render,
-    frontmatter: {
-      ...defaultExpertSettings.frontmatter,
-      ...(parsed.frontmatter || {})
+  const fenced = /^\s*```(?:yaml|yml)\s*\n([\s\S]*?)\n```\s*$/i.exec(content);
+  let parsed: Record<string, unknown>;
+  try { parsed = mapping(parseYaml(fenced ? fenced[1] : content), '专家设置'); }
+  catch (error) { throw new Error('专家设置解析失败：' + (error as Error).message); }
+  for (const key of Object.keys(parsed)) if (!['render', 'frontmatter'].includes(key)) throw new Error('未知专家设置字段：' + key);
+  const result: ExpertSettings = { frontmatter: { ...defaultExpertSettings.frontmatter } };
+  if (parsed.render !== undefined) {
+    const render = mapping(parsed.render, 'render');
+    result.render = {};
+    for (const [key, value] of Object.entries(render)) {
+      if (key === 'callout') {
+        const callouts: Record<string, string> = Object.create(null);
+        for (const [type, id] of Object.entries(mapping(value, 'render.callout'))) {
+          if (!/^[a-z][a-z0-9-]*$/.test(type)) throw new Error('Callout 类型无效：' + type);
+          callouts[type] = requireWidget(id);
+        }
+        result.render.callout = callouts;
+      } else if (/^(h[1-6]|code)$/.test(key)) {
+        (result.render as Record<string, unknown>)[key] = requireWidget(value);
+      } else throw new Error('未知渲染映射：' + key);
     }
-  };
+  }
+  if (parsed.frontmatter !== undefined) {
+    for (const [key, value] of Object.entries(mapping(parsed.frontmatter, 'frontmatter'))) {
+      if (!Object.prototype.hasOwnProperty.call(defaultExpertSettings.frontmatter, key)) throw new Error('未知文档属性映射：' + key);
+      if (typeof value !== 'string' || !value.trim() || value.length > 100) throw new Error('文档属性名称必须是非空文字：' + key);
+      (result.frontmatter as unknown as Record<string, string>)[key] = value;
+    }
+  }
+  return result;
 }

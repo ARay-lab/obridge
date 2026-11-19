@@ -1,0 +1,23 @@
+{
+  "date": "2026-10-23",
+  "version": "0.1.5",
+  "fixture": "tests/fixtures/platform-preview.md",
+  "method": "Actual original test drafts pasted from LocalRender.output, then native platform desktop preview compared against local output. See per-platform JSON.",
+  "sspai": {
+    "measurements": 255,
+    "exactMatches": 255,
+    "details": "sspai-actual-comparison.json",
+    "codeColors": "sspai-code-color-comparison.json"
+  },
+  "zhihu": {
+    "measurements": 255,
+    "exactMatches": 248,
+    "maxGeometryDifferenceCSSPixels": 0.015625,
+    "details": "zhihu-actual-comparison.json"
+  },
+  "limitations": [
+    "SSPAI quote icon glyph differs; site per-block copy toolbar omitted.",
+    "No formulas, diagrams, image upload, mobile or exhaustive combinations tested.",
+    "Reconstructed local content profile, not embedded platform engine."
+  ]
+}

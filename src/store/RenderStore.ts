@@ -28,6 +28,10 @@ import { immer } from 'zustand/middleware/immer';
 interface IRenderState {
   note: TFile | null;
   setNote: (note: TFile | null) => void;
+  locked: boolean;
+  latestNote: TFile | null;
+  followNote: (note: TFile | null) => void;
+  toggleLocked: () => void;
   renderVersion: number;
   triggerRender: (note: TFile | null) => void;
   setRenderVersion: () => void;
@@ -35,7 +39,18 @@ interface IRenderState {
 
 export const useRenderStore = createSelectors(create(immer<IRenderState>((set) => ({
   note: null,
-  setNote: (note) => set((state) => { state.note = note; }),
+  setNote: (note) => set((state) => { state.note = note; state.latestNote = note; }),
+  locked: false,
+  latestNote: null,
+  followNote: (note) => set((state) => {
+    if (!note || note.extension.toLowerCase() !== 'md') return;
+    state.latestNote = note;
+    if (!state.locked) state.note = note;
+  }),
+  toggleLocked: () => set((state) => {
+    state.locked = !state.locked;
+    if (!state.locked && state.latestNote) state.note = state.latestNote;
+  }),
   renderVersion: 0,
   triggerRender: (note) => set((state) => {
     if (note && state.note && note.path === state.note.path) {

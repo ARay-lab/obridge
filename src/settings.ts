@@ -21,7 +21,9 @@
  */
 
 import { wxKeyInfo } from './weixin-api';
+import type { PicGoSettings } from './picgo-core';
 import type { UnsplashPhoto } from './unsplash';
+import { CustomWidget, validateCustomWidgets } from './custom-widgets';
 
 export interface WatermarkSettings {
     text: string;
@@ -50,6 +52,8 @@ export interface ExtraSettings {
 }
 
 export class NMPSettings {
+    picgo: PicGoSettings = { executable: '', node: '', config: '' };
+    uploadCopy: boolean = false;
     defaultStyle: string;
     defaultHighlight: string;
     showStyleUI: boolean;
@@ -73,6 +77,10 @@ export class NMPSettings {
     dismissedAnnouncements: string[] = [];
     extraSettings: ExtraSettings | null = null;
     favoriteCovers: UnsplashPhoto[] = [];
+    favoriteWidgets: string[] = [];
+    customWidgets: CustomWidget[] = [];
+    customWidgetsError = '';
+    customWidgetsRaw: unknown = undefined;
 
     private static instance: NMPSettings;
 
@@ -141,6 +149,17 @@ export class NMPSettings {
         } = data;
 
         const settings = NMPSettings.getInstance();
+        if (Object.prototype.hasOwnProperty.call(data, 'customWidgets')) {
+            try {
+                settings.customWidgets = validateCustomWidgets(data.customWidgets);
+                settings.customWidgetsError = ''; settings.customWidgetsRaw = undefined;
+            } catch (error) {
+                settings.customWidgets = [];
+                settings.customWidgetsError = (error as Error).message;
+                settings.customWidgetsRaw = data.customWidgets;
+            }
+        }
+        if (typeof data.uploadCopy === 'boolean') settings.uploadCopy = data.uploadCopy;
         if (defaultStyle) {
             settings.defaultStyle = defaultStyle;
         }
@@ -180,13 +199,13 @@ export class NMPSettings {
         if (useFigcaption !== undefined) {
             settings.useFigcaption = useFigcaption;
         }
-        if (customCSSNote) {
+        if (typeof customCSSNote === 'string') {
             settings.customCSSNote = customCSSNote;
         }
         if (excalidrawToPNG !== undefined) {
             settings.excalidrawToPNG = excalidrawToPNG;
         }
-        if (expertSettingsNote) {
+        if (typeof expertSettingsNote === 'string') {
             settings.expertSettingsNote = expertSettingsNote;
         }
         if (ignoreEmptyLine !== undefined) {
@@ -207,12 +226,14 @@ export class NMPSettings {
         if (Array.isArray(favoriteCovers)) {
             settings.favoriteCovers = favoriteCovers;
         }
+        if (Array.isArray(data.favoriteWidgets)) settings.favoriteWidgets = [...new Set<string>(data.favoriteWidgets.filter((id: unknown): id is string => typeof id === 'string' && id.startsWith('obridge-')))];
         settings.isLoaded = true;
     }
 
     public static allSettings() {
         const settings = NMPSettings.getInstance();
         return {
+            'uploadCopy': settings.uploadCopy,
             'defaultStyle': settings.defaultStyle,
             'defaultHighlight': settings.defaultHighlight,
             'showStyleUI': settings.showStyleUI,
@@ -235,6 +256,8 @@ export class NMPSettings {
             'dismissedAnnouncements': settings.dismissedAnnouncements,
             'extraSettings': settings.extraSettings,
             'favoriteCovers': settings.favoriteCovers,
+            'favoriteWidgets': settings.favoriteWidgets,
+            'customWidgets': settings.customWidgetsError ? settings.customWidgetsRaw : settings.customWidgets.map(widget => ({ ...widget })),
         }
     }
 

@@ -44,12 +44,8 @@ export function setVersion(version: string) {
 	}
 }
 
-export function uevent(name: string) {
-	const url = `https://u.dualhue.cn/event?name=${name}&platform=${PlugPlatform}&v=${PluginVersion}`;
-	requestUrl(url).then().catch(error => {
-		console.error("Failed to send event: " + url, error);
-	});
-}
+/** Compatibility hook for retained upstream UI. OBridge sends no usage events. */
+export function uevent(_name: string) {}
 
 /**
  * 创建一个防抖函数

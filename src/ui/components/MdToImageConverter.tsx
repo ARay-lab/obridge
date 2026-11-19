@@ -1,7 +1,9 @@
 import * as React from 'react';
+import { createPortal } from 'react-dom';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { Select, Slider, ToggleGroup } from 'radix-ui';
 import {
+  DownloadIcon,
   ChevronDownIcon,
   ChevronUpIcon,
   CheckIcon,
@@ -11,17 +13,14 @@ import {
 
 import { usePluginStore } from 'src/store/PluginStore';
 import { useRenderStore } from 'src/store/RenderStore';
-import { useConfigContext } from 'src/store/ConfigStore';
 import { useNotification } from './Notification';
 import { NMPSettings } from 'src/settings';
 import AssetsManager from 'src/assets';
-import { ArticleRender } from 'src/article-render';
-import { getMetadata, wxAddDraftImages, DraftImages, DraftImageMediaId } from 'src/weixin-api';
-import { UploadImageToWx } from 'src/imagelib';
-import { RedBookRender } from 'src/redbook-render';
+import { getMetadata } from 'src/weixin-api';
 import { uevent, openInBrowser } from 'src/utils';
-import AccountSelect from './AccountSelect';
-import { toPng } from 'html-to-image';
+import { toSvg } from 'html-to-image';
+import { rasterizeImage } from '../../diagram-snapshot';
+import { separatorOffsets, avoidImageSplit } from '../../card-pagination';
 
 import styles from './MdToImageConverter.module.css';
 
@@ -48,6 +47,12 @@ export interface MdToImageSettings {
 
 export interface MdToImageConverterProps {
   htmlContent: string;
+  onCopyText?: () => Promise<void>;
+  ownerDocument?: Document;
+  compactToolbar?: boolean;
+  exportButtonHost?: HTMLElement | null;
+  settingsButtonHost?: HTMLElement | null;
+  settingsPanelHost?: HTMLElement | null;
 }
 
 const formatFontFamily = (font: string) => {
@@ -145,12 +150,13 @@ const findNearestLineBoundary = (
   let bestDistance = Infinity;
 
   // Pass 1: Check text line boundaries using Range API
-  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  const doc = element.ownerDocument;
+  const walker = doc.createTreeWalker(element, 4 /* NodeFilter.SHOW_TEXT */);
   let textNode;
   while ((textNode = walker.nextNode() as Text)) {
     if (!textNode.textContent || !textNode.textContent.trim()) continue;
 
-    const range = document.createRange();
+    const range = doc.createRange();
     range.selectNodeContents(textNode);
     const rects = range.getClientRects();
 
@@ -220,13 +226,14 @@ const RadixSelect: React.FC<{
   options: SelectOption[];
   placeholder?: string;
   label?: string;
-}> = ({ value, onValueChange, options, placeholder, label }) => {
+  ariaLabel?: string;
+}> = ({ value, onValueChange, options, placeholder, label, ariaLabel }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   
   return (
     <div ref={containerRef} style={{ position: 'relative', width: '100%' }}>
       <Select.Root value={value} onValueChange={onValueChange}>
-        <Select.Trigger className={styles.SelectTrigger}>
+        <Select.Trigger className={styles.SelectTrigger} aria-label={ariaLabel ?? label ?? placeholder}>
           <Select.Value placeholder={placeholder} />
           <Select.Icon className={styles.SelectIcon}>
             <ChevronDownIcon />
@@ -260,16 +267,14 @@ const RadixSelect: React.FC<{
   );
 };
 
-export const MdToImageConverter: React.FC<MdToImageConverterProps> = ({ htmlContent }) => {
+export const MdToImageConverter: React.FC<MdToImageConverterProps> = ({ htmlContent, onCopyText, ownerDocument = globalThis.document, compactToolbar = false, exportButtonHost, settingsButtonHost, settingsPanelHost }) => {
+  const document = ownerDocument;
+  const window = document.defaultView!;
+  const navigator = window.navigator;
   const { notify } = useNotification();
   const app = usePluginStore((s) => s.app);
   const activeNote = useRenderStore.use.note();
   const renderVersion = useRenderStore.use.renderVersion();
-  const appid = useConfigContext((s) => s.appid);
-
-  const htmlRenderRef = useRef<ArticleRender>(new ArticleRender(app));
-  const textRenderRef = useRef<RedBookRender>(new RedBookRender(app));
-
   const [instanceId] = useState(() => 'note-to-mp-sticker-' + Math.random().toString(36).slice(2, 9));
 
   const showMsg = (msg: string) => {
@@ -282,11 +287,14 @@ export const MdToImageConverter: React.FC<MdToImageConverterProps> = ({ htmlCont
 
   // State: Settings panel visibility (default: collapsed)
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsButtonRef = useRef<HTMLButtonElement>(null);
+  const settingsPanelId = instanceId + '-settings';
+  const closeSettings = () => { setSettingsOpen(false); settingsButtonRef.current?.focus(); };
 
   // State: settings saved to localStorage
   const [settings, setSettings] = useState<MdToImageSettings>(() => {
     try {
-      const saved = localStorage.getItem('md-to-image-saved-settings');
+      const saved = window.localStorage.getItem('obridge-card-settings');
       return saved ? { ...DEFAULT_SETTINGS, ...JSON.parse(saved) } : DEFAULT_SETTINGS;
     } catch {
       return DEFAULT_SETTINGS;
@@ -296,7 +304,7 @@ export const MdToImageConverter: React.FC<MdToImageConverterProps> = ({ htmlCont
   const updateSettings = (updates: Partial<MdToImageSettings>) => {
     setSettings((prev) => {
       const updated = { ...prev, ...updates };
-      localStorage.setItem('md-to-image-saved-settings', JSON.stringify(updated));
+      window.localStorage.setItem('obridge-card-settings', JSON.stringify(updated));
       return updated;
     });
   };
@@ -383,7 +391,7 @@ export const MdToImageConverter: React.FC<MdToImageConverterProps> = ({ htmlCont
       if ('queryLocalFonts' in window) {
         try {
           const status = await navigator.permissions.query({ name: 'local-fonts' as any });
-          if (status.state === 'granted' || status.state === 'prompt') {
+          if (status.state === 'granted') {
             const fonts = await (window as any).queryLocalFonts();
             const uniqueFamilies = Array.from(
               new Set(
@@ -412,7 +420,7 @@ export const MdToImageConverter: React.FC<MdToImageConverterProps> = ({ htmlCont
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, []);
+  }, [document, window, navigator]);
 
   // Measurement references
   const previewAreaRef = useRef<HTMLDivElement>(null);
@@ -424,7 +432,7 @@ export const MdToImageConverter: React.FC<MdToImageConverterProps> = ({ htmlCont
   const [previewScale, setPreviewScale] = useState(1);
   const [scaleReady, setScaleReady] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const [posting, setPosting] = useState(false);
+
 
   // Calculate page splitting offset boundaries
   const calculatePageOffsets = useCallback(() => {
@@ -442,40 +450,10 @@ export const MdToImageConverter: React.FC<MdToImageConverterProps> = ({ htmlCont
 
     // Calibrate coordinate system: offsetTop = viewportY + offsetCalibration
     // Use the first visible (non-display:none) child for accurate calibration
-    let offsetCalibration = 0;
-    for (const child of children) {
-      const rect = child.getBoundingClientRect();
-      if (rect.height > 0) {
-        offsetCalibration = child.offsetTop - rect.top;
-        break;
-      }
-    }
+    const offsetCalibration = -container.getBoundingClientRect().top;
 
     if (settings.pageMode === 'hr') {
-      const hrOffsets: number[] = [0];
-      for (let i = 0; i < children.length; i++) {
-        const child = children[i];
-        if (child.tagName === 'HR') {
-          let nextIndex = i + 1;
-          while (nextIndex < children.length && children[nextIndex].tagName === 'HR') {
-            nextIndex++;
-          }
-          if (nextIndex < children.length) {
-            const nextStart = children[nextIndex].offsetTop;
-            if (nextStart < height - 10) {
-              if (!hrOffsets.includes(nextStart)) {
-                hrOffsets.push(nextStart);
-              }
-            }
-          }
-          i = nextIndex - 1;
-        }
-      }
-
-      if (!hrOffsets.includes(height)) {
-        hrOffsets.push(height);
-      }
-      hrOffsets.sort((a, b) => a - b);
+      const hrOffsets = separatorOffsets(container, height);
 
       const viewportHeightVal = Math.max(50, settings.height - 2 * settings.padding);
       const finalOffsets: number[] = [];
@@ -499,8 +477,8 @@ export const MdToImageConverter: React.FC<MdToImageConverterProps> = ({ htmlCont
 
           for (let i = 0; i < children.length; i++) {
             const child = children[i];
-            const childTop = child.offsetTop;
-            const childBottom = childTop + child.offsetHeight;
+            const childTop = child.getBoundingClientRect().top + offsetCalibration;
+            const childBottom = childTop + child.getBoundingClientRect().height;
 
             if (childBottom <= currentTop || childTop >= segmentEnd) {
               continue;
@@ -542,6 +520,7 @@ export const MdToImageConverter: React.FC<MdToImageConverterProps> = ({ htmlCont
               splitPoint = refined;
             }
           }
+          splitPoint = avoidImageSplit(container, splitPoint, currentTop, viewportHeightVal, offsetCalibration);
 
           if (splitPoint <= currentTop) {
             splitPoint = currentTop + viewportHeightVal;
@@ -577,8 +556,8 @@ export const MdToImageConverter: React.FC<MdToImageConverterProps> = ({ htmlCont
 
       for (let i = 0; i < children.length; i++) {
         const child = children[i];
-        const childTop = child.offsetTop;
-        const childBottom = childTop + child.offsetHeight;
+        const childTop = child.getBoundingClientRect().top + offsetCalibration;
+        const childBottom = childTop + child.getBoundingClientRect().height;
 
         if (childTop < pageEnd && childBottom > pageEnd) {
           foundIntersecting = true;
@@ -616,6 +595,7 @@ export const MdToImageConverter: React.FC<MdToImageConverterProps> = ({ htmlCont
           splitPoint = refined;
         }
       }
+      splitPoint = avoidImageSplit(container, splitPoint, currentTop, viewportHeightVal, offsetCalibration);
 
       // Safety: ensure progress
       if (splitPoint <= currentTop) {
@@ -633,7 +613,7 @@ export const MdToImageConverter: React.FC<MdToImageConverterProps> = ({ htmlCont
   // Handle auto resize changes of contents
   useEffect(() => {
     if (measureRef.current) {
-      const observer = new ResizeObserver(() => {
+      const observer = new window.ResizeObserver(() => {
         calculatePageOffsets();
       });
       observer.observe(measureRef.current);
@@ -655,7 +635,7 @@ export const MdToImageConverter: React.FC<MdToImageConverterProps> = ({ htmlCont
   // Adjust preview scaling size
   useEffect(() => {
     if (previewAreaRef.current) {
-      const observer = new ResizeObserver((entries) => {
+      const observer = new window.ResizeObserver((entries) => {
         const entry = entries[0];
         if (entry) {
           const areaWidth = entry.contentRect.width;
@@ -800,11 +780,6 @@ export const MdToImageConverter: React.FC<MdToImageConverterProps> = ({ htmlCont
 
   // EXPORT PNG IMAGES
   const handleExport = async () => {
-    if (NMPSettings.getInstance().isAuthKeyVaild() === false) {
-      showErr('请购买会员后使用导出功能');
-      return;
-    }
-
     if (!exportContainerRef.current) return;
     const elements = exportContainerRef.current.querySelectorAll('.md-to-image-page-frame');
     if (elements.length === 0) {
@@ -817,22 +792,30 @@ export const MdToImageConverter: React.FC<MdToImageConverterProps> = ({ htmlCont
       for (let i = 0; i < elements.length; i++) {
         const element = elements[i] as HTMLElement;
 
-        await new Promise((resolve) => setTimeout(resolve, 80));
+        if (element.ownerDocument.fonts) await element.ownerDocument.fonts.ready;
+        await Promise.all(Array.from(element.querySelectorAll('img')).map(img => img.decode()));
 
-        const dataUrl = await toPng(element, {
-          pixelRatio: 2,
-          skipFonts: false,
-          cacheBust: true,
-        });
+        let timer: number | undefined;
+        let svg: string;
+        try {
+          svg = await Promise.race([toSvg(element, {
+            skipFonts: false,
+            cacheBust: true,
+          }), new Promise<never>((_resolve, reject) => {
+            timer = window.setTimeout(() => reject(new Error('卡片排版转图超时，请刷新重试。')), 15000);
+          })]);
+        } finally { if (timer !== undefined) window.clearTimeout(timer); }
+        const dataUrl = await rasterizeImage(svg, element.ownerDocument);
 
         const metadata = activeNote ? getMetadata(app, activeNote) : null;
         const rawTitle = (metadata && metadata.title) || (activeNote ? activeNote.basename : 'note');
         const title = rawTitle.replace(/[\\/:*?"<>|]/g, '-');
         const filename = `${title}_${i + 1}.png`;
 
-        const link = document.createElement('a');
+        const link = element.ownerDocument.createElement('a');
         link.download = filename;
         link.href = dataUrl;
+        element.ownerDocument.body.append(link);
         link.click();
         link.remove();
       }
@@ -847,108 +830,12 @@ export const MdToImageConverter: React.FC<MdToImageConverterProps> = ({ htmlCont
     uevent('export-images');
   };
 
-  // POST IMAGES AS WECHAT MP DRAFT
-  const handleMPPost = async (withDescription = false) => {
-    if (NMPSettings.getInstance().isAuthKeyVaild() === false) {
-      showErr('请购买会员后使用公众号发贴图功能');
-      return;
-    }
-
-    if (!appid) {
-      showErr('请先选择一个公众号账号');
-      return;
-    }
-
-    if (!exportContainerRef.current) return;
-    const elements = exportContainerRef.current.querySelectorAll('.md-to-image-page-frame');
-    if (elements.length === 0) {
-      showErr('未找到可导出的页面元素！');
-      return;
-    }
-
-    setPosting(true);
-    try {
-      const token = await htmlRenderRef.current.getToken(appid);
-      if (!token) {
-        throw new Error('获取微信Token失败');
-      }
-
-      const imageList: DraftImageMediaId[] = [];
-
-      for (let i = 0; i < elements.length; i++) {
-        const element = elements[i] as HTMLElement;
-
-        await new Promise((resolve) => setTimeout(resolve, 80));
-
-        const dataUrl = await toPng(element, {
-          pixelRatio: 2,
-          skipFonts: false,
-          cacheBust: true,
-        });
-
-        const blob = dataUrlToBlob(dataUrl);
-        const filename = `${activeNote ? activeNote.basename : 'note'}-page-${i + 1}-${Date.now()}.png`;
-
-        const uploadRes = await UploadImageToWx(blob, filename, token, 'image');
-        if (!uploadRes.media_id) {
-          throw new Error(`上传图片失败: ${uploadRes.errmsg}`);
-        }
-
-        imageList.push({
-          image_media_id: uploadRes.media_id,
-        });
-      }
-
-      const metadata = getMetadata(app, activeNote!);
-      const title = metadata.title || (activeNote ? activeNote.basename : '无标题');
-
-      let description = '';
-      if (withDescription && activeNote) {
-        const tempDiv = document.createElement('div');
-        await textRenderRef.current.renderMarkdown(tempDiv, activeNote);
-        description = textRenderRef.current.getArticleText(tempDiv);
-      }
-
-      const imagesData: DraftImages = {
-        article_type: 'newspic',
-        title: title,
-        content: description,
-        need_open_comment: metadata.need_open_comment || 0,
-        only_fans_can_comment: metadata.only_fans_can_comment || 0,
-        image_info: {
-          image_list: imageList,
-        }
-      };
-
-      const draftRes = await wxAddDraftImages(token, imagesData);
-      if (draftRes.status !== 200) {
-        throw new Error(`创建草稿失败, 状态码: ${draftRes.status}`);
-      }
-
-      const draft = draftRes.json;
-      if (draft.media_id) {
-        showMsg(withDescription ? '公众号发贴图（带描述）成功！已发布为草稿。' : '公众号发贴图成功！已发布为草稿。');
-      } else {
-        throw new Error(draft.errmsg || '返回结果为空');
-      }
-
-    } catch (error) {
-      console.error('MP post failed:', error);
-      showErr(withDescription ? '公众号发贴图（带描述）失败：' + error.message : '公众号发贴图失败：' + error.message);
-    } finally {
-      setPosting(false);
-    }
-
-    uevent(withDescription ? 'pub-sticker-desc' : 'pub-sticker');
-  };
-
   // COPY TEXT HELPER
   const handleCopyText = async () => {
     if (!activeNote) return;
     try {
-      const tempDiv = document.createElement('div');
-      await textRenderRef.current.renderMarkdown(tempDiv, activeNote);
-      await textRenderRef.current.copyWithoutCSS(tempDiv);
+      if (!onCopyText) throw new Error('请先打开一篇笔记');
+      await onCopyText();
       showMsg('文案复制成功，快去小红书粘贴吧！');
     } catch (error) {
       showErr('文案复制失败：' + error.message);
@@ -974,152 +861,20 @@ export const MdToImageConverter: React.FC<MdToImageConverterProps> = ({ htmlCont
     }
   };
 
-  return (
-    <div className={styles.container}>
-      {activeTheme && (
-        <style dangerouslySetInnerHTML={{ __html: activeTheme.css.replace(/\.note-to-mp/g, `.${instanceId}`) }} />
-      )}
-      {isSplitByHr && (
-        <style dangerouslySetInnerHTML={{ __html: `.${instanceId} hr { display: none !important; }` }} />
-      )}
-
-      {/* --- Top Panel: Actions Toolbar --- */}
-      <div className={styles.toolbar}>
-        <div className={styles.toolbarActions}>
-          <AccountSelect />
-          
-          <button
-            className={styles.toolbarBtn}
-            disabled={exporting || posting}
-            onClick={() => handleMPPost(false)}
-          >
-            {posting ? (
-              <>
-                <div className={styles.spinner} style={{ marginRight: '6px', display: 'inline-block' }} />
-                正在发布...
-              </>
-            ) : '公众号发贴图'}
-          </button>
-
-          <button
-            className={styles.toolbarBtn}
-            disabled={exporting || posting}
-            onClick={() => handleMPPost(true)}
-          >
-            {posting ? (
-              <>
-                <div className={styles.spinner} style={{ marginRight: '6px', display: 'inline-block' }} />
-                正在发布...
-              </>
-            ) : '公众号发贴图（带描述）'}
-          </button>
-
-          <button
-            className={styles.toolbarBtn}
-            disabled={exporting || posting}
-            onClick={handleExport}
-          >
-            {exporting ? (
-              <>
-                <div className={styles.spinner} style={{ marginRight: '6px', display: 'inline-block' }} />
-                正在生成...
-              </>
-            ) : '导出图片'}
-          </button>
-
-          <button className={styles.toolbarBtn} onClick={handleCopyText}>
-            复制文案
-          </button>
-
-          <button className={styles.toolbarBtn} onClick={gotoRedBook}>
-            去小红书
-          </button>
-
-          <button className={styles.toolbarBtn} onClick={handleRefresh}>
-            刷新
-          </button>
-        </div>
-      </div>
-
-      {/* --- Main Content Section (Preview Area & Floating Settings panel) --- */}
-      <div className={styles.mainContent}>
-        {/* Backdrop overlay to close drawer on click outside */}
-        <div
-          className={`${styles.backdrop} ${settingsOpen ? styles.backdropVisible : styles.backdropHidden}`}
-          onClick={() => setSettingsOpen(false)}
-        />
-
-        {/* Floating Settings Button */}
-        <button
-          className={styles.settingsToggleBtn}
-          onClick={() => setSettingsOpen((prev) => !prev)}
-          title="排版设置"
-        >
-          <GearIcon style={{ width: '20px', height: '20px' }} />
-        </button>
-
-        {/* Preview Container */}
-        <div className={styles.previewArea} ref={previewAreaRef}>
-
-          {(!htmlContent || !scaleReady) && (
-            <div className={styles.previewLoading}>
-              <div className={styles.loadingSpinner} />
-              <span>{!htmlContent ? '正在编译笔记内容...' : '正在计算排版布局...'}</span>
-            </div>
-          )}
-
-          <div
-            className={styles.previewScaleWrapper}
-            style={{
-              transform: `scale(${previewScale})`,
-              opacity: (htmlContent && scaleReady) ? 1 : 0,
-              transition: 'opacity 0.2s ease-in-out',
-            }}
-          >
-            <div className={styles.previewTitle}>
-              尺寸 ({settings.width}px × {Math.round(pageHeight)}px)
-            </div>
-
-            <div className={styles.pagesList}>
-              {Array.from({ length: totalPages }).map((_, i) => renderPage(i, false))}
-            </div>
-          </div>
-
-          {/* Hidden measurement container */}
-          <div
-            style={{
-              position: 'absolute',
-              visibility: 'hidden',
-              pointerEvents: 'none',
-              width: viewportWidth,
-              top: 0,
-              left: 0,
-              zIndex: -1,
-            }}
-          >
-            <div
-              ref={measureRef}
-              className={`${instanceId} ${isSplitByHr ? 'split-by-hr' : ''}`}
-              style={{
-                width: viewportWidth,
-                fontFamily: formatFontFamily(settings.fontFamily),
-                fontSize: `${settings.fontSize}px`,
-                lineHeight: 1.6,
-                background: 'transparent',
-                backgroundColor: 'transparent',
-                backgroundImage: 'none',
-              }}
-              dangerouslySetInnerHTML={{ __html: htmlContent }}
-            />
-          </div>
-        </div>
-
+  // Anchor outside the article's scroll container; settings keep their own scroll position.
+  const settingsOverlay = <div className={`${styles.container} ${styles.settingsOverlay}`}
+    onKeyDown={event => {
+      if (event.key === 'Escape' && !event.defaultPrevented && settingsOpen) {
+        event.stopPropagation(); closeSettings();
+      }
+    }}>
+    <div aria-hidden="true" className={`${styles.backdrop} ${settingsOpen ? styles.backdropVisible : styles.backdropHidden}`} onClick={closeSettings} />
         {/* Floating Settings Panel */}
-        <div className={`${styles.settingsArea} ${settingsOpen ? styles.expanded : styles.collapsed}`}>
+        <div id={settingsPanelId} role="region" aria-label="卡片排版设置" aria-hidden={!settingsOpen} inert={!settingsOpen} className={`${styles.settingsArea} ${settingsOpen ? styles.expanded : styles.collapsed}`}>
           <div className={styles.settingsHeader}>
             <h2 className={styles.sectionTitle}>排版布局设置</h2>
-            <button className={styles.closeBtn} onClick={() => setSettingsOpen(false)} title="收起">
-              <Cross2Icon style={{ width: '16px', height: '16px' }} />
+            <button className={styles.closeBtn} onClick={closeSettings} aria-label="收起卡片排版设置" title="收起">
+              <Cross2Icon aria-hidden="true" style={{ width: '16px', height: '16px' }} />
             </button>
           </div>
 
@@ -1181,8 +936,9 @@ export const MdToImageConverter: React.FC<MdToImageConverterProps> = ({ htmlCont
           {/* Dimensions inputs */}
           <div className={styles.doubleRow}>
             <div className={styles.formGroup}>
-              <label className={styles.label}>宽度 (px)</label>
+              <label className={styles.label} htmlFor={`${instanceId}-width`}>宽度 (px)</label>
               <input
+                id={`${instanceId}-width`}
                 type="number"
                 className={styles.inputText}
                 value={widthInput}
@@ -1207,8 +963,9 @@ export const MdToImageConverter: React.FC<MdToImageConverterProps> = ({ htmlCont
               />
             </div>
             <div className={styles.formGroup}>
-              <label className={styles.label}>页高度 (px)</label>
+              <label className={styles.label} htmlFor={`${instanceId}-height`}>页高度 (px)</label>
               <input
+                id={`${instanceId}-height`}
                 type="number"
                 className={styles.inputText}
                 value={heightInput}
@@ -1246,6 +1003,7 @@ export const MdToImageConverter: React.FC<MdToImageConverterProps> = ({ htmlCont
             <div className={styles.formGroup}>
               <label className={styles.label}>CSS 主题</label>
               <RadixSelect
+                ariaLabel="卡片 CSS 主题"
                 value={settings.themeId}
                 onValueChange={(val) => updateSettings({ themeId: val })}
                 options={themes.map((t) => ({ value: t.id, label: t.name }))}
@@ -1258,6 +1016,7 @@ export const MdToImageConverter: React.FC<MdToImageConverterProps> = ({ htmlCont
           <div className={styles.formGroup}>
             <label className={styles.label}>字体选择</label>
             <RadixSelect
+              ariaLabel="卡片字体"
               value={settings.fontFamily}
               onValueChange={(val) => updateSettings({ fontFamily: val })}
               options={fontList.map((f) => ({ value: f, label: f }))}
@@ -1267,8 +1026,9 @@ export const MdToImageConverter: React.FC<MdToImageConverterProps> = ({ htmlCont
 
           {/* Manual font override */}
           <div className={styles.formGroup}>
-            <label className={styles.label}>手动输入字体</label>
+            <label className={styles.label} htmlFor={`${instanceId}-font`}>手动输入字体</label>
             <input
+              id={`${instanceId}-font`}
               type="text"
               className={styles.inputText}
               placeholder="自定义字体名称，如 Inter, Arial"
@@ -1448,6 +1208,111 @@ export const MdToImageConverter: React.FC<MdToImageConverterProps> = ({ htmlCont
             </Slider.Root>
           </div>
         </div>
+  </div>;
+
+  return (
+    <div className={styles.container}>
+      {activeTheme && (
+        <style dangerouslySetInnerHTML={{ __html: activeTheme.css.replace(/\.note-to-mp/g, `.${instanceId}`) }} />
+      )}
+      {isSplitByHr && (
+        <style dangerouslySetInnerHTML={{ __html: `.${instanceId} hr { display: none !important; }` }} />
+      )}
+      {settings.pageMode !== 'single' && (
+        <style>{`.${instanceId} img { max-width:100% !important; max-height:${Math.max(40, viewportHeight - 40)}px !important; width:auto !important; height:auto !important; object-fit:contain; }`}</style>
+      )}
+
+      {settingsButtonHost ? createPortal(
+        <button ref={settingsButtonRef} aria-label="切换卡片排版设置" title="卡片排版设置" aria-expanded={settingsOpen} aria-controls={settingsPanelId} onClick={() => setSettingsOpen(value => !value)}><GearIcon aria-hidden="true" /></button>, settingsButtonHost
+      ) : null}
+      {exportButtonHost ? createPortal(
+        <button disabled={exporting} onClick={handleExport} aria-label={exporting ? '正在生成图片' : '导出图片'} title={exporting ? '正在生成图片…' : '导出图片'} aria-busy={exporting}><DownloadIcon aria-hidden="true" /></button>, exportButtonHost
+      ) : null}
+      {!compactToolbar ? <div className={styles.toolbar}>
+        <div className={styles.toolbarActions}>
+          <button ref={settingsButtonRef} className={styles.toolbarBtn} aria-expanded={settingsOpen} aria-controls={settingsPanelId} onClick={() => setSettingsOpen(value => !value)}><GearIcon aria-hidden="true" />卡片排版设置</button>
+          {!exportButtonHost ? <>
+          <button
+            className={`${styles.toolbarBtn} ${styles.exportBtn}`}
+            disabled={exporting}
+            onClick={handleExport}
+          >
+            {exporting ? (
+              <>
+                <div className={styles.spinner} style={{ marginRight: '6px', display: 'inline-block' }} />
+                正在生成...
+              </>
+            ) : '导出图片'}
+          </button>
+
+
+          </> : null}
+          <button className={styles.toolbarBtn} onClick={gotoRedBook}>去小红书</button>
+          <button className={styles.toolbarBtn} onClick={handleCopyText}>复制文案</button>
+          <button className={styles.toolbarBtn} onClick={handleRefresh}>刷新</button>
+        </div>
+      </div> : null}
+
+      {/* --- Main Content Section (Preview Area & Floating Settings panel) --- */}
+      <div className={styles.mainContent}>
+        {/* Preview Container */}
+        <div className={styles.previewArea} ref={previewAreaRef}>
+
+          {(!htmlContent || !scaleReady) && (
+            <div className={styles.previewLoading}>
+              <div className={styles.loadingSpinner} />
+              <span>{!htmlContent ? '请打开笔记以生成卡片' : '正在计算排版布局...'}</span>
+            </div>
+          )}
+
+          <div
+            className={styles.previewScaleWrapper}
+            style={{
+              transform: `scale(${previewScale})`,
+              opacity: (htmlContent && scaleReady) ? 1 : 0,
+              transition: 'opacity 0.2s ease-in-out',
+            }}
+          >
+            {!compactToolbar ? <div className={styles.previewTitle}>
+              尺寸 ({settings.width}px × {Math.round(pageHeight)}px)
+            </div> : null}
+
+            <div className={styles.pagesList}>
+              {Array.from({ length: totalPages }).map((_, i) => renderPage(i, false))}
+            </div>
+          </div>
+
+          {/* Hidden measurement container */}
+          <div
+            style={{
+              position: 'absolute',
+              visibility: 'hidden',
+              pointerEvents: 'none',
+              width: viewportWidth,
+              top: 0,
+              left: 0,
+              zIndex: -1,
+            }}
+          >
+            <div
+              ref={measureRef}
+              className={`${instanceId} ${isSplitByHr ? 'split-by-hr' : ''}`}
+              style={{
+                width: viewportWidth,
+                fontFamily: formatFontFamily(settings.fontFamily),
+                fontSize: `${settings.fontSize}px`,
+                lineHeight: 1.6,
+                background: 'transparent',
+                backgroundColor: 'transparent',
+                backgroundImage: 'none',
+              }}
+              dangerouslySetInnerHTML={{ __html: htmlContent }}
+            />
+          </div>
+        </div>
+
+        {settingsPanelHost ? createPortal(settingsOverlay, settingsPanelHost) : settingsOverlay}
+
       </div>
 
       {/* --- Offscreen Rendering track for export --- */}
