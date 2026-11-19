@@ -75,6 +75,11 @@ export default class OBridgePlugin extends Plugin {
   async activateView(note?: TFile) {
     if (note) useRenderStore.getState().setNote(note);
     else useRenderStore.getState().followNote(this.app.workspace.getActiveFile());
+    if (!this.previewModal && this.assetsManager) {
+      const errors = await this.assetsManager.loadThemes();
+      if (!usePluginStore.getState().isReourceLoaded) return;
+      if (errors.length) new Notice(errors.join('\n'), 10000);
+    }
     if (this.previewModal) {
       this.previewModal.modalEl.focus();
       return;

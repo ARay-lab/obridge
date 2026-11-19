@@ -4,12 +4,10 @@ OBridge is a fork of [NoteToMP](https://github.com/sunbooshi/note-to-mp).
 The retained NoteToMP source carries the copyright of Sun Booshi and its MIT
 license. The original LICENSE and source copyright notices are preserved.
 
-The bundled CSS resource library (resources/themes and resources/highlights)
-was migrated from the installed NoteToMP 2.4.0 theme pack. Theme metadata and
-source CSS attribution are preserved. Highlight styles originate from
-highlight.js, with source URLs recorded in resources/highlights.json.
-They are packaged as OBridge-owned installation resources: no installed
-NoteToMP plugin, original server, or original plugin configuration is required.
+OBridge's article themes in `src/themes` are original. The historical
+`resources/themes` library was migrated from NoteToMP 2.4.0 and retains its
+metadata and attribution in the source repository. Highlight styles originate
+from highlight.js, with source URLs recorded in `resources/highlights.json`.
 
 OBridge's public `src/core` is a new TypeScript implementation of the local
 renderer contracts. It does not require the upstream unpublished Git submodule,

@@ -33,3 +33,7 @@
   .obridge-settings .setting-item-control input[type="text"],
   .obridge-settings .setting-item-control select { max-width: 100%; }
 }
+.obridge-theme-path-error {
+  color: var(--text-error);
+  overflow-wrap: anywhere;
+}

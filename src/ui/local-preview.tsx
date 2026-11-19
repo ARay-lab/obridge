@@ -43,13 +43,13 @@ function LocalPreview({ host }: { host: HTMLElement }) {
   const [error, setError] = useState('');
   const [platform, setPlatform] = useState('wechat');
   const [redbookMode, setRedbookMode] = useState('cards');
-  const [theme, setTheme] = useState(NMPSettings.getInstance().defaultStyle);
   const [highlight, setHighlight] = useState(NMPSettings.getInstance().defaultHighlight);
   const [lineNumber, setLineNumber] = useState(NMPSettings.getInstance().lineNumber);
   const [cardHTML, setCardHTML] = useState('');
   const [text, setText] = useState('');
   const [warnings, setWarnings] = useState<string[]>([]);
   const assets = AssetsManager.getInstance();
+  const theme = (assets.getTheme(NMPSettings.getInstance().defaultStyle) ?? assets.defaultTheme).className;
   const native = isNativePlatform(platform);
   const showCards = platform === 'redbook' && redbookMode === 'cards';
 
@@ -61,7 +61,10 @@ function LocalPreview({ host }: { host: HTMLElement }) {
   }
   function chooseStyle(kind: 'theme' | 'highlight', value: string) {
     const settings = NMPSettings.getInstance();
-    if (kind === 'theme') { setTheme(value); settings.defaultStyle = value; }
+    if (kind === 'theme') {
+      settings.defaultStyle = value;
+      useRenderStore.getState().setRenderVersion();
+    }
     else { setHighlight(value); settings.defaultHighlight = value; }
     void usePluginStore.getState().plugin.saveData(NMPSettings.allSettings());
   }
@@ -177,7 +180,7 @@ function LocalPreview({ host }: { host: HTMLElement }) {
       <strong className={styles.NoteTitle} title={note?.path}>{note?.basename ?? '未选择笔记'}</strong>
       {!native ? <div className={styles.Toolbar}>
         <label>排版主题<select aria-label="排版主题" value={theme} onChange={event => chooseStyle('theme', event.target.value)}>
-          {assets.themes.map(item => <option key={item.className} value={item.className}>{item.name}</option>)}
+          {assets.themeOptions(theme).map(item => <option key={item.className} value={item.className}>{item.name}</option>)}
         </select></label>
         <label>代码高亮<select aria-label="代码高亮" value={highlight} onChange={event => chooseStyle('highlight', event.target.value)}>
           {assets.highlights.map(item => <option key={item.name} value={item.name}>{item.name}</option>)}
@@ -201,7 +204,13 @@ function LocalPreview({ host }: { host: HTMLElement }) {
           {locked ? <LockClosedIcon aria-hidden="true" /> : <LockOpen1Icon aria-hidden="true" />}
         </button>
         <button className={styles.IconButton} aria-label="刷新预览" title={warnings.length ? `刷新预览\n${warnings.join('\n')}` : '刷新预览'} disabled={loading || busy}
-          onClick={() => useRenderStore.getState().setRenderVersion()}><ReloadIcon aria-hidden="true" /></button>
+          onClick={async () => {
+            if (!native) {
+              const errors = await assets.loadThemes();
+              if (errors.length) new Notice(errors.join('\n'), 10000);
+            }
+            useRenderStore.getState().setRenderVersion();
+          }}><ReloadIcon aria-hidden="true" /></button>
       </div>
     </header>
     <div className={styles.Workspace}>

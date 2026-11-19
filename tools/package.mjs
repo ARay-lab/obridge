@@ -8,13 +8,10 @@ if (manifest.id !== 'obridge' || manifest.name !== 'OBridge' || manifest.version
   throw new Error('OBridge package identity and manifest must agree.');
 }
 const names = ['main.js', 'manifest.json', 'styles.css', 'LICENSE', 'NOTICE.md', 'README.md', 'MATHJAX-LICENSE.txt'];
-const resources = [];
-for (const kind of ['themes', 'highlights']) {
-  resources.push(`${kind}.json`);
-  for (const file of (await readdir(`resources/${kind}`)).sort()) {
-    if (!/^[a-zA-Z0-9_-]+\.css$/.test(file)) throw new Error('Unexpected resource filename: ' + file);
-    resources.push(`${kind}/${file}`);
-  }
+const resources = ['highlights.json'];
+for (const file of (await readdir('resources/highlights')).sort()) {
+  if (!/^[a-zA-Z0-9_-]+\.css$/.test(file)) throw new Error('Unexpected resource filename: ' + file);
+  resources.push(`highlights/${file}`);
 }
 const writer = new ZipWriter(new BlobWriter('application/zip'), { useWebWorkers: false });
 for (const name of names) {

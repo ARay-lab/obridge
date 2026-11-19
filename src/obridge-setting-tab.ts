@@ -1,16 +1,18 @@
-import { App, PluginSettingTab, Setting, Notice } from 'obsidian';
+import { App, DropdownComponent, PluginSettingTab, Setting, Notice } from 'obsidian';
 import type OBridgePlugin from './main';
 import { NMPSettings } from './settings';
 import { resolvePicGo } from './picgo-core';
 import { saveDevicePicGoSettings, picGoVaultScope } from './device-picgo-settings';
 import './obridge-setting-tab.css';
 import { CustomWidgetManager } from './custom-widget-manager';
+import { useRenderStore } from './store/RenderStore';
 
 let settingsSequence = 0;
 
 export class OBridgeSettingTab extends PluginSettingTab {
   private activeCategory = 'format';
   private widgetManager?: CustomWidgetManager;
+  private updatingThemes = false;
   constructor(app: App, private obridge: OBridgePlugin) { super(app, obridge); }
   display(): void {
     const { containerEl } = this;
@@ -66,12 +68,80 @@ export class OBridgeSettingTab extends PluginSettingTab {
     const images = panels.get('images')!;
     this.widgetManager = new CustomWidgetManager(this.app, panels.get('widgets')!, this.obridge);
     select(this.activeCategory);
+    const assets = this.obridge.assetsManager;
+    let themeDropdown: DropdownComponent;
+    const populateThemes = () => {
+      themeDropdown.selectEl.replaceChildren();
+      for (const theme of assets.themeOptions(settings.defaultStyle)) themeDropdown.addOption(theme.className, theme.name);
+      themeDropdown.setValue((assets.getTheme(settings.defaultStyle) ?? assets.defaultTheme).className);
+    };
     new Setting(format).setName('默认主题').addDropdown(dropdown => {
-      for (const theme of this.obridge.assetsManager.themes) dropdown.addOption(theme.className, theme.name);
-      dropdown.setValue(settings.defaultStyle).onChange(async value => {
+      themeDropdown = dropdown;
+      populateThemes();
+      dropdown.onChange(async value => {
         settings.defaultStyle = value;
         await this.obridge.saveSettings();
       });
+    });
+    const folderRow = new Setting(format).setName('CSS 主题文件夹')
+      .setDesc('填写仓库内的文件夹路径，例如「附件/排版主题」。保存时会把现有主题迁入该文件夹。');
+    const feedback = folderRow.descEl.appendChild(document.createElement('div'));
+    feedback.className = 'obridge-theme-path-error';
+    feedback.id = `${prefix}-css-folder-error`;
+    feedback.setAttribute('role', 'alert');
+    const themeFile = document.createElement('input');
+    themeFile.type = 'file';
+    themeFile.accept = '.css,text/css';
+    themeFile.hidden = true;
+    format.append(themeFile);
+    let folderInput: HTMLInputElement;
+    const updateThemes = async (action: 'save' | 'import' | 'reload', file?: File) => {
+      if (this.updatingThemes) return;
+      this.updatingThemes = true;
+      feedback.textContent = '';
+      folderInput.removeAttribute('aria-invalid');
+      try {
+        const messages = action === 'save' ? await assets.setThemeFolder(folderInput.value) : [];
+        if (action === 'save') folderInput.value = assets.themeFolder;
+        if (file) await assets.importTheme(file.name, await file.text());
+        messages.push(...await assets.loadThemes());
+        populateThemes();
+        useRenderStore.getState().setRenderVersion();
+        if (messages.length) new Notice(messages.join('\n'), 10000);
+        else new Notice(action === 'save' ? '已保存主题文件夹。' : action === 'import' ? '已导入 CSS 主题。' : '已重新读取 CSS 主题。');
+      } catch (error) {
+        feedback.textContent = (error as Error).message;
+        if (action === 'save') folderInput.setAttribute('aria-invalid', 'true');
+      } finally {
+        this.updatingThemes = false;
+      }
+    };
+    folderRow.addText(text => {
+      folderInput = text.setValue(assets.themeFolder).inputEl;
+      folderInput.setAttribute('aria-label', 'CSS 主题文件夹');
+      folderInput.setAttribute('aria-describedby', feedback.id);
+      folderInput.addEventListener('keydown', event => {
+        if (event.key !== 'Enter') return;
+        event.preventDefault();
+        void updateThemes('save');
+      });
+    }).addButton(button => button.setButtonText('保存').onClick(() => { void updateThemes('save'); }));
+    new Setting(format).setName('CSS 主题文件')
+      .setDesc('导入会把 CSS 复制到已保存的文件夹，也可直接将 CSS 文件放进去。')
+      .addButton(button => button.setButtonText('导入 CSS').onClick(() => {
+        if (this.updatingThemes) return;
+        if (folderInput.value.trim() !== assets.themeFolder) {
+          feedback.textContent = '请先保存主题文件夹，再导入 CSS。';
+          folderInput.focus();
+          return;
+        }
+        themeFile.click();
+      }))
+      .addButton(button => button.setButtonText('重新读取').onClick(() => { void updateThemes('reload'); }));
+    themeFile.addEventListener('change', () => {
+      const file = themeFile.files?.[0];
+      themeFile.value = '';
+      if (file) void updateThemes('import', file);
     });
     new Setting(format).setName('代码高亮').addDropdown(dropdown => {
       for (const highlight of this.obridge.assetsManager.highlights) dropdown.addOption(highlight.name, highlight.name);
@@ -94,12 +164,16 @@ export class OBridgeSettingTab extends PluginSettingTab {
         settings.math = value;
         await this.obridge.saveSettings();
       }));
-    new Setting(format).setName('自定义 CSS / LESS 笔记').setDesc('填写仓库中的笔记路径；支持纯样式或 css/less 代码块，不读取外部导入。')
-      .addText(text => text.setValue(settings.customCSSNote).onChange(async value => {
-        settings.customCSSNote = value.trim();
-        await this.obridge.assetsManager.loadCustomCSS();
-        await this.obridge.saveSettings();
-      }));
+    if (settings.customCSSNote.trim()) {
+      new Setting(format).setName('旧版样式笔记').setDesc(settings.customCSSNote)
+        .addButton(button => button.setButtonText('停用').onClick(async () => {
+          settings.customCSSNote = '';
+          if (settings.defaultStyle === 'custom-theme') settings.defaultStyle = assets.defaultTheme.className;
+          await assets.loadCustomCSS();
+          await this.obridge.saveSettings();
+          this.display();
+        }));
+    }
     new Setting(format).setName('专家设置笔记').setDesc('填写仓库内 YAML 笔记路径；支持 render 与 frontmatter 映射。清空后恢复默认规则。')
       .addText(text => text.setValue(settings.expertSettingsNote).onChange(async value => {
         settings.expertSettingsNote = value.trim();

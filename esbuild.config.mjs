@@ -65,6 +65,7 @@ const context = await esbuild.context({
 	outfile: "main.js",
 	loader: {
 		'.module.css': 'local-css',
+		'.theme.css': 'text',
 	},
 	plugins: [syncCSSPlugin()],
 });

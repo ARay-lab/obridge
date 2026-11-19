@@ -16,6 +16,7 @@ import { useRenderStore } from 'src/store/RenderStore';
 import { useNotification } from './Notification';
 import { NMPSettings } from 'src/settings';
 import AssetsManager from 'src/assets';
+import { isFileTheme } from 'src/themes/article-themes';
 import { getMetadata } from 'src/weixin-api';
 import { uevent, openInBrowser } from 'src/utils';
 import { toSvg } from 'html-to-image';
@@ -348,25 +349,28 @@ export const MdToImageConverter: React.FC<MdToImageConverterProps> = ({ htmlCont
 
   // State: themes derived from AssetsManager
   const [themes, setThemes] = useState<MdToImageTheme[]>([]);
+  const articleThemeId = NMPSettings.getInstance().defaultStyle;
+  const cardThemeId = settings.themeId === 'default' ? articleThemeId : settings.themeId;
 
   useEffect(() => {
     const loadThemesList = () => {
+      const assets = AssetsManager.getInstance();
       const highlightName = NMPSettings.getInstance().defaultHighlight || '默认';
-      const highlight = AssetsManager.getInstance().getHighlight(highlightName);
+      const highlight = assets.getHighlight(highlightName);
       const highlightCSS = highlight ? highlight.css : '';
       const baseCSS = NMPSettings.getInstance().baseCSS ? `.note-to-mp {${NMPSettings.getInstance().baseCSS}}` : '';
-      const customCSS = AssetsManager.getInstance().customCSS || '';
+      const customCSS = assets.customCSS || '';
 
-      const list = AssetsManager.getInstance().themes.map((t) => ({
+      const list = assets.themeOptions(cardThemeId).map((t) => ({
         id: t.className || t.name,
         name: t.name,
-        css: `${highlightCSS}\n\n${t.css}\n\n${baseCSS}\n\n${customCSS}`,
+        css: `${t.css}\n\n${highlightCSS}\n\n${baseCSS}\n\n${isFileTheme(t.className) ? '' : customCSS}`,
       }));
       setThemes(list);
     };
 
     loadThemesList();
-  }, [renderVersion]);
+  }, [cardThemeId, renderVersion]);
 
   // Local fonts state
   const [fontList, setFontList] = useState<string[]>([
@@ -697,7 +701,8 @@ export const MdToImageConverter: React.FC<MdToImageConverterProps> = ({ htmlCont
     updateSettings({ presetRatio: ratio, width, height });
   };
 
-  const activeTheme = themes.find((t) => t.id === settings.themeId) || themes[0];
+  const activeThemeId = AssetsManager.getInstance().getTheme(cardThemeId)?.className;
+  const activeTheme = themes.find((t) => t.id === activeThemeId) || themes[0];
 
   const getBackgroundStyle = () => {
     if (settings.backgroundType === 'theme') {
@@ -1004,9 +1009,9 @@ export const MdToImageConverter: React.FC<MdToImageConverterProps> = ({ htmlCont
               <label className={styles.label}>CSS 主题</label>
               <RadixSelect
                 ariaLabel="卡片 CSS 主题"
-                value={settings.themeId}
+                value={settings.themeId === 'default' ? 'default' : activeTheme?.id}
                 onValueChange={(val) => updateSettings({ themeId: val })}
-                options={themes.map((t) => ({ value: t.id, label: t.name }))}
+                options={[{ value: 'default', label: '跟随默认主题' }, ...themes.map((t) => ({ value: t.id, label: t.name }))]}
                 placeholder="选择主题..."
               />
             </div>
@@ -1213,7 +1218,7 @@ export const MdToImageConverter: React.FC<MdToImageConverterProps> = ({ htmlCont
   return (
     <div className={styles.container}>
       {activeTheme && (
-        <style dangerouslySetInnerHTML={{ __html: activeTheme.css.replace(/\.note-to-mp/g, `.${instanceId}`) }} />
+        <style>{activeTheme.css.replace(/\.note-to-mp(?![\w-])/g, `.${instanceId}`)}</style>
       )}
       {isSplitByHr && (
         <style dangerouslySetInnerHTML={{ __html: `.${instanceId} hr { display: none !important; }` }} />

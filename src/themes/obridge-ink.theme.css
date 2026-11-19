@@ -1,0 +1,24 @@
+.note-to-mp {
+  padding: 24px 20px;
+  background: #f6f8fd;
+  color: #252d42;
+}
+
+.note-to-mp h1, .note-to-mp h2, .note-to-mp h3,
+.note-to-mp h4, .note-to-mp h5, .note-to-mp h6 {
+  color: #273e80;
+}
+
+.note-to-mp h2 {
+  padding-left: .55em;
+  border-left: 4px solid #425eac;
+}
+
+.note-to-mp a { color: #34529e; }
+.note-to-mp blockquote { border-left-color: #6a7fbd; background-color: #eaf0fc; color: #344369; }
+.note-to-mp hr { border-top-color: #c4cee7; }
+.note-to-mp figcaption { color: #4e5b79; }
+.note-to-mp :not(pre) > code { background-color: #e6edfa; color: #314979; }
+.note-to-mp pre { background-color: #eaf0fc; }
+.note-to-mp th, .note-to-mp td { border-color: #c4cee7; }
+.note-to-mp th { background-color: #eaf0fc; }

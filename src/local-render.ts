@@ -8,6 +8,7 @@ import { NMPSettings } from './settings';
 import InlineCSS from './inline-css';
 import { isNativePlatform, platformPreviewCSS, cleanPlatformContent, adaptPlatformContent } from './platform-preview';
 import { captureDiagram, DiagramRasterizer } from './diagram-snapshot';
+import { isFileTheme } from './themes/article-themes';
 
 let diagramSequence = 0;
 
@@ -57,9 +58,6 @@ export class LocalRender implements MDRendererCallback {
       this.css = platformPreviewCSS(platform!);
     } else {
       const settings = NMPSettings.getInstance();
-      await assets.loadCustomCSS();
-      if (this.disposed) return;
-      if (assets.customCSSError) throw new Error(assets.customCSSError);
       const noteTheme = property('theme');
       const noteHighlight = property('highlight');
       if (noteTheme && !assets.getTheme(noteTheme)) throw new Error('找不到文档指定的主题：' + noteTheme);
@@ -67,7 +65,14 @@ export class LocalRender implements MDRendererCallback {
       const theme = assets.getTheme(noteTheme ?? this.options.theme ?? settings.defaultStyle) ?? assets.defaultTheme;
       const highlight = assets.getHighlight(noteHighlight ?? this.options.highlight ?? settings.defaultHighlight) ?? assets.highlights[0];
       const noteCSS = property('css');
-      const customCSS = noteCSS ? await assets.loadCSSFromNote(noteCSS) : assets.customCSS;
+      let customCSS = '';
+      if (!isFileTheme(theme.className)) {
+        await assets.loadCustomCSS();
+        if (this.disposed) return;
+        if (assets.customCSSError) throw new Error(assets.customCSSError);
+        customCSS = assets.customCSS;
+      }
+      if (noteCSS) customCSS = await assets.loadCSSFromNote(noteCSS);
       this.css = [InlineCSS, theme.css, highlight.css, settings.baseCSS ? `.note-to-mp {${settings.baseCSS}}` : '', customCSS].join('\n');
     }
     const style = document.createElement('style');

@@ -21,14 +21,21 @@
  */
 
 import { App, PluginManifest, Notice, FileSystemAdapter, TAbstractFile, TFile, TFolder } from "obsidian";
-import DefaultTheme from "./default-theme";
 import DefaultHighlight from "./default-highlight";
 import { NMPSettings } from "./settings";
 import { removeFrontMatter } from "./utils";
 import { ExpertSettings, defaultExpertSettings, expertSettingsFromString } from "./expert-settings";
 import { compileCSS } from "@/core/csstools";
+import { builtinThemes, isThemeFilename, normalizeThemeFolder, scopeThemeCSS } from './themes/article-themes';
 
-const customTheme = {name: '自定义', className: 'custom-theme', desc: '自定义主题', author: 'SunBooshi', css:''};
+const customTheme = {name: '旧版自定义样式', className: 'custom-theme', desc: '旧版样式笔记', author: '', css: ''};
+const themeFilename = (path: string) => path.slice(path.lastIndexOf('/') + 1);
+
+interface ThemeCopy {
+    source: string;
+    target: string;
+    content: string;
+}
 
 export interface Theme {
     name: string
@@ -56,9 +63,15 @@ interface LessError {
 
 export default class AssetsManager {
     app: App;
-    defaultTheme: Theme = DefaultTheme;
+    defaultTheme: Theme = builtinThemes[0];
     manifest: PluginManifest;
-    themes: Theme[] = [DefaultTheme, customTheme];
+    themes: Theme[] = [...builtinThemes];
+    private legacyThemes: Theme[] = [];
+    private themeLoadRevision = 0;
+    private defaultThemeFolder: string;
+    private themeFolderConfig: string;
+    themeFolder: string;
+    private legacyCustomThemesPath: string;
     highlights: Highlight[] = [{name: '默认', url: '', css: DefaultHighlight}, {name: '自定义', url: '', css: ''}];
     assetsPath: string;
     themesPath: string;
@@ -92,6 +105,10 @@ export default class AssetsManager {
         this.app = app;
         this.manifest = manifest;
         this.assetsPath = this.app.vault.configDir + '/plugins/' + this.manifest.id + '/assets/';
+        this.legacyCustomThemesPath = this.app.vault.configDir + '/plugins/' + this.manifest.id + '/themes';
+        this.defaultThemeFolder = this.app.vault.configDir + '/obridge-themes';
+        this.themeFolderConfig = this.app.vault.configDir + '/obridge-theme-folder.json';
+        this.themeFolder = this.defaultThemeFolder;
         this.themesPath = this.assetsPath + 'themes/';
         this.hilightPath = this.assetsPath + 'highlights/';
         this.themeCfg = this.assetsPath + 'themes.json';
@@ -105,46 +122,227 @@ export default class AssetsManager {
     }
 
     async loadAssets() {
-        await this.loadThemes();
-        await this.loadHighlights();
+        const migrationMessages = await this.migrateImportedThemes();
+        const [themeErrors] = await Promise.all([this.loadThemes(), this.loadLegacyThemes(), this.loadHighlights()]);
+        const messages = [...migrationMessages, ...themeErrors];
+        if (messages.length) new Notice(messages.join('\n'), 10000);
         await this.loadCustomCSS();
         try { await this.loadExpertSettings(); }
         catch (error) { new Notice((error as Error).message); }
         this.isLoaded = true;
     }
 
-    async loadThemes() {
-        try {
-            if (!await this.app.vault.adapter.exists(this.themeCfg)) {
-                // The bundled default theme is sufficient for an offline first launch.
-                this.themes = [this.defaultTheme, customTheme];
-                return;
-            }
-            const data = await this.app.vault.adapter.read(this.themeCfg);
-            if (data) {
-                const themes = JSON.parse(data);
-                await this.loadCSS(themes);
-                this.themes = [this.defaultTheme, customTheme, ... themes];
-            }
-        } catch (error) {
-            console.error(error);
-            new Notice('themes.json解析失败！');
+    private validateThemeFolder(input: string): string {
+        const folder = normalizeThemeFolder(input);
+        const pluginFolder = `${this.app.vault.configDir}/plugins/${this.manifest.id}`.toLowerCase();
+        const path = folder.toLowerCase();
+        if (path === pluginFolder || path.startsWith(pluginFolder + '/')) {
+            throw new Error('请在 OBridge 插件目录之外选择主题文件夹。');
         }
+        return folder;
     }
 
-    async loadCSS(themes: Theme[]) {
+    private async migrateImportedThemes(): Promise<string[]> {
+        const adapter = this.app.vault.adapter;
+        const messages: string[] = [];
         try {
-            for (const theme of themes) {
-                const cssFile = this.themesPath + theme.className + '.css';
-                const cssContent = await this.app.vault.adapter.read(cssFile);
-                if (cssContent) {
-                    theme.css = cssContent;
+            if (await adapter.exists(this.themeFolderConfig)) {
+                const saved: unknown = JSON.parse(await adapter.read(this.themeFolderConfig));
+                if (typeof saved !== 'string') throw new Error('主题文件夹设置格式不正确。');
+                this.themeFolder = this.validateThemeFolder(saved);
+            }
+            const legacyFolders = ['OBridge Themes', this.legacyCustomThemesPath, this.defaultThemeFolder];
+            const managed = new Set<string>();
+            for (const folder of legacyFolders) {
+                if (folder.toLowerCase() === this.themeFolder.toLowerCase()) continue;
+                for (const file of await this.listThemeFiles(folder)) managed.add(file);
+            }
+            const legacyConfig = this.app.vault.configDir + '/obridge-theme-files.json';
+            let linked: string[] = [];
+            if (await adapter.exists(legacyConfig)) {
+                try {
+                    const paths: unknown = JSON.parse(await adapter.read(legacyConfig));
+                    if (!Array.isArray(paths) || paths.some(path => typeof path !== 'string')) throw new Error('路径列表格式不正确。');
+                    linked = paths.map(normalizeThemeFolder).filter(path => isThemeFilename(themeFilename(path)));
+                } catch (error) {
+                    messages.push('读取旧版 CSS 主题路径失败：' + (error as Error).message);
+                }
+            }
+            const sources = [...new Set([...managed, ...linked])];
+            if (!sources.length) return messages;
+            const { copies, errors } = await this.copyThemes(sources, this.themeFolder);
+            messages.push(...errors);
+            if (copies.length) {
+                const migrated = new Set(copies.map(copy => copy.source));
+                if (linked.some(path => migrated.has(path))) {
+                    await adapter.write(legacyConfig, JSON.stringify(linked.filter(path => !migrated.has(path)), null, 2) + '\n');
+                }
+                messages.push(...await this.finishThemeMigration(copies, managed));
+            }
+        } catch (error) {
+            messages.push('读取或迁移 CSS 主题失败：' + (error as Error).message);
+        }
+        return messages;
+    }
+
+    async setThemeFolder(input: string): Promise<string[]> {
+        const folder = this.validateThemeFolder(input);
+        const adapter = this.app.vault.adapter;
+        if (folder.toLowerCase() === this.themeFolder.toLowerCase()) {
+            await this.ensureThemeFolder(this.themeFolder);
+            return [];
+        }
+        const sources = await this.listThemeFiles(this.themeFolder);
+        const { copies, errors } = await this.copyThemes(sources, folder);
+        if (errors.length) throw new Error(errors.join('\n'));
+        await adapter.write(this.themeFolderConfig, JSON.stringify(folder) + '\n');
+        this.themeFolder = folder;
+        return this.finishThemeMigration(copies, new Set(sources));
+    }
+
+    private async ensureThemeFolder(folder: string) {
+        const adapter = this.app.vault.adapter;
+        let path = '';
+        for (const segment of folder.split('/')) {
+            path = path ? path + '/' + segment : segment;
+            if (!await adapter.exists(path)) await adapter.mkdir(path);
+        }
+        return adapter.list(folder);
+    }
+
+    private async copyThemes(sources: string[], folder: string): Promise<{ copies: ThemeCopy[]; errors: string[] }> {
+        const adapter = this.app.vault.adapter;
+        const destination = await this.ensureThemeFolder(folder);
+        const occupied = new Map(destination.files.map(path => [themeFilename(path).toLowerCase(), path]));
+        const directories = new Set(destination.folders.map(path => themeFilename(path).toLowerCase()));
+        const copies: ThemeCopy[] = [];
+        const errors: string[] = [];
+        for (const source of sources) {
+            const filename = themeFilename(source);
+            try {
+                const content = await adapter.read(source);
+                let name = filename;
+                let target: string;
+                let count = 1;
+                while (true) {
+                    const key = name.toLowerCase();
+                    const existing = occupied.get(key);
+                    if (existing && await adapter.read(existing) === content) {
+                        target = existing;
+                        break;
+                    }
+                    if (!existing && !directories.has(key)) {
+                        target = folder + '/' + name;
+                        await adapter.copy(source, target);
+                        occupied.set(key, target);
+                        break;
+                    }
+                    const label = count === 1 ? '旧版' : `旧版 ${count}`;
+                    name = `${filename.slice(0, -4)} (${label})${filename.slice(-4)}`;
+                    count++;
+                }
+                if (await adapter.read(target) !== content) throw new Error('目标文件内容校验失败。');
+                copies.push({ source, target, content });
+            } catch (error) {
+                errors.push(`迁移 ${source} 失败：${(error as Error).message}`);
+            }
+        }
+        return { copies, errors };
+    }
+
+    private async finishThemeMigration(copies: ThemeCopy[], managed: Set<string>): Promise<string[]> {
+        const adapter = this.app.vault.adapter;
+        const messages: string[] = [];
+        for (const { source, target, content } of copies) {
+            if (source.toLowerCase() === target.toLowerCase()) continue;
+            try {
+                if (managed.has(source)) {
+                    if (await adapter.read(source) !== content || await adapter.read(target) !== content) {
+                        throw new Error('文件在迁移期间发生变化。');
+                    }
+                    await adapter.remove(source);
+                }
+                if (themeFilename(source).toLowerCase() !== themeFilename(target).toLowerCase()) {
+                    messages.push(`${themeFilename(source)} 与现有主题同名，已迁移为 ${themeFilename(target)}。`);
+                }
+            } catch (error) {
+                messages.push(`已保留旧文件 ${source}：${(error as Error).message}`);
+            }
+        }
+        return messages;
+    }
+
+    async importTheme(filename: string, source: string): Promise<void> {
+        if (!isThemeFilename(filename)) throw new Error('请选择一个 .css 文件。');
+        scopeThemeCSS(source);
+        const adapter = this.app.vault.adapter;
+        const folder = this.themeFolder;
+        const { files, folders } = await this.ensureThemeFolder(folder);
+        const target = folder + '/' + filename;
+        if ([...files, ...folders].some(path => path.toLowerCase() === target.toLowerCase()) || await adapter.exists(target)) {
+            throw new Error('主题文件夹里已有同名文件。请重命名后重新导入。');
+        }
+        await adapter.write(target, source);
+    }
+
+    async loadThemes(): Promise<string[]> {
+        const revision = ++this.themeLoadRevision;
+        const errors: string[] = [];
+        const imported: Theme[] = [];
+        try {
+            const paths = await this.listThemeFiles(this.themeFolder);
+            const used = new Set<string>();
+            for (const path of paths) {
+                const id = this.themeFileId(path);
+                try {
+                    if (used.has(id)) throw new Error('主题文件夹内存在同名 CSS 文件。');
+                    imported.push(await this.readThemeFile(path));
+                    used.add(id);
+                } catch (error) {
+                    errors.push(path + '：' + (error as Error).message);
                 }
             }
         } catch (error) {
-            console.error(error);
-            new Notice('读取CSS失败！');
+            errors.push('读取 CSS 主题文件夹失败：' + (error as Error).message);
         }
+        if (revision === this.themeLoadRevision) this.themes = [...builtinThemes, ...imported];
+        return errors;
+    }
+
+    private async listThemeFiles(folder: string): Promise<string[]> {
+        const adapter = this.app.vault.adapter;
+        if (!await adapter.exists(folder)) return [];
+        const { files } = await adapter.list(folder);
+        return files.filter(path => isThemeFilename(path.slice(folder.length + 1))).sort();
+    }
+
+    private themeFileId(path: string): string {
+        return 'css:' + path.slice(path.lastIndexOf('/') + 1).toLowerCase();
+    }
+
+    private async readThemeFile(path: string): Promise<Theme> {
+        const adapter = this.app.vault.adapter;
+        if (!await adapter.exists(path)) throw new Error('找不到 CSS 文件。');
+        const css = scopeThemeCSS(await adapter.read(path));
+        const name = path.slice(path.lastIndexOf('/') + 1, -4);
+        return { name, className: this.themeFileId(path), author: '', desc: path, css: this.defaultTheme.css + '\n' + css };
+    }
+
+    private async loadLegacyThemes() {
+        this.legacyThemes = NMPSettings.getInstance().customCSSNote.trim() ? [customTheme] : [];
+        const adapter = this.app.vault.adapter;
+        try {
+            if (!await adapter.exists(this.themeCfg)) return;
+            const metadata: Theme[] = JSON.parse(await adapter.read(this.themeCfg));
+            const themes = await Promise.all(metadata.map(async theme => {
+                if (!/^[\w-]+$/.test(theme.className)) return null;
+                try {
+                    const css = await adapter.read(this.themesPath + theme.className + '.css');
+                    return css ? { ...theme, css } : null;
+                } catch { return null; }
+            }));
+            for (const theme of themes) if (theme) this.legacyThemes.push(theme);
+        } catch { /* A clean OBridge install only needs the built-in and user CSS themes. */ }
     }
 
     async loadCustomCSS() {
@@ -328,15 +526,17 @@ export default class AssetsManager {
     }
 
     getTheme(themeName: string) {
-        if (themeName === '') {
-            return this.themes[0];
-        }
+        if (themeName === '') return this.themes[0];
+        const id = themeName.toLowerCase();
+        if (id === 'obsidian-light' || id === 'default' || id === '默认') return this.defaultTheme;
+        return this.themes.find(theme => theme.className.toLowerCase() === id)
+            ?? this.themes.find(theme => theme.name.toLowerCase() === id)
+            ?? this.legacyThemes.find(theme => theme.className.toLowerCase() === id || theme.name.toLowerCase() === id);
+    }
 
-        for (const theme of this.themes) {
-            if (theme.name.toLowerCase() === themeName.toLowerCase() || theme.className.toLowerCase() === themeName.toLowerCase()) {
-                return theme;
-            }
-        }
+    themeOptions(selectedId: string): Theme[] {
+        const selected = this.getTheme(selectedId);
+        return selected && !this.themes.includes(selected) ? [...this.themes, selected] : this.themes;
     }
 
     getHighlight(highlightName: string) {

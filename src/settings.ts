@@ -24,6 +24,7 @@ import { wxKeyInfo } from './weixin-api';
 import type { PicGoSettings } from './picgo-core';
 import type { UnsplashPhoto } from './unsplash';
 import { CustomWidget, validateCustomWidgets } from './custom-widgets';
+import { DEFAULT_THEME_ID } from './themes/article-themes';
 
 export interface WatermarkSettings {
     text: string;
@@ -93,7 +94,7 @@ export class NMPSettings {
     }
 
     private constructor() {
-        this.defaultStyle = 'obsidian-light';
+        this.defaultStyle = DEFAULT_THEME_ID;
         this.defaultHighlight = '默认';
         this.showStyleUI = true;
         this.linkStyle = 'inline';
@@ -115,7 +116,7 @@ export class NMPSettings {
     }
 
     resetStyelAndHighlight() {
-        this.defaultStyle = 'obsidian-light';
+        this.defaultStyle = DEFAULT_THEME_ID;
         this.defaultHighlight = '默认';
     }
 

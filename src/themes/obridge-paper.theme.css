@@ -1,0 +1,26 @@
+.note-to-mp {
+  padding: 28px 22px;
+  background: #fcf8ee;
+  color: #392d24;
+  font-family: Georgia, "Songti SC", SimSun, serif;
+  line-height: 1.95;
+}
+
+.note-to-mp h1, .note-to-mp h2, .note-to-mp h3,
+.note-to-mp h4, .note-to-mp h5, .note-to-mp h6 {
+  color: #69432d;
+}
+
+.note-to-mp h2 {
+  padding-bottom: .4em;
+  border-bottom: 1px solid #ccad91;
+}
+
+.note-to-mp a { color: #88462c; }
+.note-to-mp blockquote { border-left-color: #a26b49; background-color: #f3eadd; color: #5b3e2c; }
+.note-to-mp hr { border-top-color: #d7bdab; }
+.note-to-mp figcaption { color: #745b4a; }
+.note-to-mp :not(pre) > code { background-color: #f2e7d9; color: #70412e; }
+.note-to-mp pre { background-color: #f6efe4; }
+.note-to-mp th, .note-to-mp td { border-color: #d7bdab; }
+.note-to-mp th { background-color: #f3eadd; }
