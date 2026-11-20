@@ -236,7 +236,8 @@ function LocalPreview({ host }: { host: HTMLElement }) {
     <div className={styles.Viewport} id={panelId} role="tabpanel" aria-labelledby={`${panelId}-tab-${platform}`} tabIndex={0}>
       {(!note || note.extension.toLowerCase() !== 'md') ? <div className={styles.EmptyState}><FileTextIcon aria-hidden="true" /><strong>打开笔记，开始预览</strong><p>选择一篇 Markdown 笔记，即可排版、复制与导出。</p></div> : null}
       {loading ? <p className={styles.Feedback} role="status">正在渲染…</p> : null}
-      {error ? <p className={styles.Error} role="alert">渲染失败：{error}</p> : null}
+      {error ? <div className={styles.Error} role="alert">渲染失败：{error}</div> : null}
+      {warnings.length ? <div className={styles.Warning} role="status" aria-label="预览提示"><strong>预览提示</strong><ul>{warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul></div> : null}
       <div className={styles.Article} data-platform={platform} ref={containerRef} hidden={platform === 'redbook'} />
       {platform === 'redbook' && ready && showCards ? <div className={styles.Cards}><MdToImageConverter htmlContent={cardHTML} onCopyText={copyText} ownerDocument={document} compactToolbar exportButtonHost={exportHost} settingsButtonHost={settingsHost} settingsPanelHost={settingsPanelHost} /></div> : null}
       {platform === 'redbook' && ready && !showCards ? <pre className={styles.Text}>{text}</pre> : null}

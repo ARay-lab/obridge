@@ -464,7 +464,11 @@ test('custom LESS note refreshes preview and copied output, and failed compilati
     sources[path] = '```less\n.note-to-mp { color: @missing; }\n```';
     f.files.get(path).stat.mtime++;
     const broken = new LocalRender(f.app, f.note);
-    await assert.rejects(broken.render(mount), /missing/);
+    await broken.render(mount);
+    assert.match(broken.warnings.join('\n'), /已忽略全局自定义样式.*missing/s);
+    assert.equal(mount.querySelector('h1').textContent, 'Heading');
+    assert.match(await broken.output(mount), /Heading/);
+    assert.doesNotMatch(broken.css, /@missing/);
     broken.dispose();
     // Correcting a failed read must work even if the host retains that mtime.
     sources[path] = '```less\n.note-to-mp { background-color: #e6ece3; }\n```';
@@ -483,6 +487,68 @@ test('custom LESS note refreshes preview and copied output, and failed compilati
     assets.customNotePath = '';
     mount.remove();
   }
+});
+
+test('missing per-note CSS preserves the selected theme, export, and recovery after removing the property', async () => {
+  const settings = NMPSettings.getInstance();
+  const saved = settings.customCSSNote;
+  settings.customCSSNote = '';
+  const sources = { 'article.md': '---\n样式: removed-theme\n自定义样式笔记: styles/missing.md\n---\n# Heading\n\nBody' };
+  const f = fixture(sources);
+  const assets = AssetsManager.getInstance();
+  const themes = assets.themes;
+  AssetsManager.setup(f.app, { id: 'obridge', version: '0.1.33' });
+  assets.themes = [...themes, { name: 'Selected', className: 'selected', css: '.note-to-mp h1 { color: #123456; }' }];
+  const mount = document.createElement('div');
+  try {
+    const render = new LocalRender(f.app, f.note, { theme: 'selected' });
+    await render.render(mount);
+    assert.equal(mount.querySelector('h1').textContent, 'Heading');
+    assert.match(render.warnings.join('\n'), /已忽略本文自定义样式.*styles\/missing.md/s);
+    assert.match(render.warnings.join('\n'), /找不到文档指定的主题.*removed-theme/);
+    const output = document.createElement('div');
+    output.innerHTML = await render.output(mount);
+    assert.equal(output.querySelector('h1').style.color, 'rgb(18, 52, 86)');
+    assert.doesNotMatch(output.textContent, /预览提示|找不到/);
+    render.dispose();
+    sources['article.md'] = '# Heading\n\nBody';
+    const fixed = new LocalRender(f.app, f.note, { theme: 'selected' });
+    await fixed.render(mount);
+    assert.deepEqual(fixed.warnings, []);
+    assert.match(fixed.css, /#123456/);
+    fixed.dispose();
+  } finally { settings.customCSSNote = saved; assets.themes = themes; }
+});
+
+test('preview shows a missing-style warning while theme switching and copy remain available', async () => {
+  const settings = NMPSettings.getInstance();
+  const saved = { customCSSNote: settings.customCSSNote, defaultStyle: settings.defaultStyle };
+  settings.customCSSNote = '';
+  const f = fixture({ 'article.md': '---\n自定义样式笔记: styles/missing.md\n---\n# Heading\n\nBody' });
+  const assets = AssetsManager.getInstance();
+  const themes = assets.themes;
+  AssetsManager.setup(f.app, { id: 'obridge', version: '0.1.33' });
+  assets.themes = [...themes, { name: 'Selected', className: 'selected', css: '.note-to-mp h1 { color: #123456; }' }];
+  usePluginStore.getState().setApp(f.app);
+  usePluginStore.getState().setPlugin({ saveData: async () => {} });
+  useRenderStore.getState().setNote(f.note);
+  const mount = document.createElement('div');
+  document.body.append(mount);
+  const root = createPreview(mount);
+  const wait = async condition => { for (let i = 0; i < 100 && !condition(); i++) await new Promise(resolve => setTimeout(resolve, 5)); assert.ok(condition()); };
+  try {
+    await wait(() => mount.querySelector('[aria-label="预览提示"]'));
+    assert.match(mount.querySelector('[aria-label="预览提示"]').textContent, /styles\/missing.md/);
+    assert.equal(mount.querySelector('[role="alert"]'), null);
+    assert.equal(mount.querySelector('h1').textContent, 'Heading');
+    assert.equal(mount.querySelector('[aria-label="导出 HTML"]').disabled, false);
+    const select = mount.querySelector('[aria-label="排版主题"]');
+    select.value = 'selected';
+    select.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await wait(() => mount.querySelector('.obridge-article') && mount.querySelector('style')?.textContent.includes('#123456'));
+    assert.equal(mount.querySelector('[aria-label="导出 HTML"]').disabled, false);
+    assert.equal(mount.querySelector('[aria-label="复制富文本"], [aria-label="上传图片并复制整篇"]').disabled, false);
+  } finally { root.unmount(); mount.remove(); Object.assign(settings, saved); assets.themes = themes; }
 });
 
 test('Xiaohongshu card preview carries compiled custom styles into its PNG export track', async () => {

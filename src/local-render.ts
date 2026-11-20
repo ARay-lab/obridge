@@ -60,19 +60,26 @@ export class LocalRender implements MDRendererCallback {
       const settings = NMPSettings.getInstance();
       const noteTheme = property('theme');
       const noteHighlight = property('highlight');
-      if (noteTheme && !assets.getTheme(noteTheme)) throw new Error('找不到文档指定的主题：' + noteTheme);
+      if (noteTheme && !assets.getTheme(noteTheme)) this.warnings.push('找不到文档指定的主题，已使用预览中选择的主题：' + noteTheme);
       if (noteHighlight && !assets.getHighlight(noteHighlight)) throw new Error('找不到文档指定的代码高亮：' + noteHighlight);
-      const theme = assets.getTheme(noteTheme ?? this.options.theme ?? settings.defaultStyle) ?? assets.defaultTheme;
+      const theme = (noteTheme ? assets.getTheme(noteTheme) : undefined)
+        ?? assets.getTheme(this.options.theme ?? settings.defaultStyle) ?? assets.defaultTheme;
       const highlight = assets.getHighlight(noteHighlight ?? this.options.highlight ?? settings.defaultHighlight) ?? assets.highlights[0];
       const noteCSS = property('css');
       let customCSS = '';
       if (!isFileTheme(theme.className)) {
         await assets.loadCustomCSS();
         if (this.disposed) return;
-        if (assets.customCSSError) throw new Error(assets.customCSSError);
-        customCSS = assets.customCSS;
+        if (assets.customCSSError) this.warnings.push(`已忽略全局自定义样式，继续使用排版主题。${assets.customCSSError}`);
+        else customCSS = assets.customCSS;
       }
-      if (noteCSS) customCSS = await assets.loadCSSFromNote(noteCSS);
+      if (noteCSS) {
+        try { customCSS = await assets.loadCSSFromNote(noteCSS); }
+        catch (cause) {
+          customCSS = '';
+          this.warnings.push(`已忽略本文自定义样式，继续使用排版主题。${AssetsManager.formatError(cause)}`);
+        }
+      }
       this.css = [InlineCSS, theme.css, highlight.css, settings.baseCSS ? `.note-to-mp {${settings.baseCSS}}` : '', customCSS].join('\n');
     }
     const style = document.createElement('style');
