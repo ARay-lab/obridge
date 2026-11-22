@@ -43,7 +43,10 @@ export class LocalRender implements MDRendererCallback {
     const metadata = frontmatter ? parseYaml(frontmatter[1]) : {};
     if (metadata !== null && (typeof metadata !== 'object' || Array.isArray(metadata))) throw new Error('文档属性必须是 YAML 映射。');
     const property = (key: 'theme' | 'highlight' | 'css'): string | undefined => {
-      const value = metadata?.[expert.frontmatter[key]];
+      const legacyField = key === 'theme' ? '样式' : key === 'css' ? '自定义样式笔记' : undefined;
+      const mapped = metadata?.[expert.frontmatter[key]];
+      const value = mapped === undefined || mapped === null || mapped === ''
+        ? (legacyField ? metadata?.[legacyField] : mapped) : mapped;
       if (value === undefined || value === null || value === '') return;
       if (typeof value !== 'string') throw new Error('文档属性必须是文字：' + expert.frontmatter[key]);
       return value;
@@ -60,20 +63,25 @@ export class LocalRender implements MDRendererCallback {
       const settings = NMPSettings.getInstance();
       const noteTheme = property('theme');
       const noteHighlight = property('highlight');
-      if (noteTheme && !assets.getTheme(noteTheme)) throw new Error('找不到文档指定的主题：' + noteTheme);
       if (noteHighlight && !assets.getHighlight(noteHighlight)) throw new Error('找不到文档指定的代码高亮：' + noteHighlight);
-      const theme = assets.getTheme(noteTheme ?? this.options.theme ?? settings.defaultStyle) ?? assets.defaultTheme;
+      const requestedTheme = noteTheme ?? this.options.theme ?? settings.defaultStyle;
+      const resolved = assets.getTheme(requestedTheme);
+      if (!resolved) this.warnings.push('无法确认主题引用「' + requestedTheme + '」，已使用可用主题。');
+      const theme = resolved ?? assets.getTheme(this.options.theme ?? settings.defaultStyle) ?? assets.defaultTheme;
       const highlight = assets.getHighlight(noteHighlight ?? this.options.highlight ?? settings.defaultHighlight) ?? assets.highlights[0];
       const noteCSS = property('css');
       let customCSS = '';
-      if (!isFileTheme(theme.className)) {
-        await assets.loadCustomCSS();
-        if (this.disposed) return;
-        if (assets.customCSSError) throw new Error(assets.customCSSError);
-        customCSS = assets.customCSS;
+      const reference = noteCSS ?? (!isFileTheme(theme.className) ? settings.customCSSNote.trim() : '');
+      if (reference) {
+        try {
+          customCSS = await assets.loadCSSFromNote(reference);
+        } catch (error) {
+          this.warnings.push(`旧样式引用「${reference}」加载失败，已回退：${(error as Error).message}`);
+        }
       }
-      if (noteCSS) customCSS = await assets.loadCSSFromNote(noteCSS);
-      this.css = [InlineCSS, theme.css, highlight.css, settings.baseCSS ? `.note-to-mp {${settings.baseCSS}}` : '', customCSS].join('\n');
+      if (this.disposed) return;
+      this.css = [InlineCSS, theme.className === 'custom-theme' && !customCSS ? assets.defaultTheme.css : theme.css,
+        highlight.css, settings.baseCSS ? `.note-to-mp {${settings.baseCSS}}` : '', customCSS].join('\n');
     }
     const style = document.createElement('style');
     style.textContent = this.css;

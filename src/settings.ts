@@ -25,6 +25,7 @@ import type { PicGoSettings } from './picgo-core';
 import type { UnsplashPhoto } from './unsplash';
 import { CustomWidget, validateCustomWidgets } from './custom-widgets';
 import { DEFAULT_THEME_ID } from './themes/article-themes';
+import { CustomTheme, validateCustomThemes } from './themes/custom-themes';
 
 export interface WatermarkSettings {
     text: string;
@@ -82,6 +83,9 @@ export class NMPSettings {
     customWidgets: CustomWidget[] = [];
     customWidgetsError = '';
     customWidgetsRaw: unknown = undefined;
+    customThemes: CustomTheme[] = [];
+    customThemesError = '';
+    customThemesRaw: unknown = undefined;
 
     private static instance: NMPSettings;
 
@@ -150,6 +154,16 @@ export class NMPSettings {
         } = data;
 
         const settings = NMPSettings.getInstance();
+        settings.customThemes = [];
+        settings.customThemesError = '';
+        settings.customThemesRaw = undefined;
+        if (Object.prototype.hasOwnProperty.call(data, 'customThemes')) {
+            try { settings.customThemes = validateCustomThemes(data.customThemes); }
+            catch (error) {
+                settings.customThemesError = (error as Error).message;
+                settings.customThemesRaw = data.customThemes;
+            }
+        }
         if (Object.prototype.hasOwnProperty.call(data, 'customWidgets')) {
             try {
                 settings.customWidgets = validateCustomWidgets(data.customWidgets);
@@ -259,6 +273,7 @@ export class NMPSettings {
             'favoriteCovers': settings.favoriteCovers,
             'favoriteWidgets': settings.favoriteWidgets,
             'customWidgets': settings.customWidgetsError ? settings.customWidgetsRaw : settings.customWidgets.map(widget => ({ ...widget })),
+            'customThemes': settings.customThemesError ? settings.customThemesRaw : settings.customThemes,
         }
     }
 

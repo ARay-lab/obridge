@@ -20,15 +20,16 @@
  * THE SOFTWARE.
  */
 
-import { App, Plugin } from 'obsidian';
+import { App } from 'obsidian';
+import type OBridgePlugin from '../main';
 import { create } from 'zustand';
 import { createSelectors } from './createSelectors';
 
 interface IPluginState {
   app: App;
   setApp: (app: App) => void;
-  plugin: Plugin;
-  setPlugin: (plugin: Plugin) => void;
+  plugin: OBridgePlugin;
+  setPlugin: (plugin: OBridgePlugin) => void;
   isReourceLoaded: boolean;
   setResourceLoaded: (loaded: boolean) => void;
   isCollapsed: boolean;
@@ -40,7 +41,7 @@ interface IPluginState {
 export const usePluginStore = createSelectors(create<IPluginState>((set) => ({
   app: null as unknown as App,
   setApp: (app) => set({ app }),
-  plugin: null as unknown as Plugin,
+  plugin: null as unknown as OBridgePlugin,
   setPlugin: (plugin) => set({ plugin }),
   isReourceLoaded: false,
   setResourceLoaded: (loaded) => set({isReourceLoaded:loaded}),

@@ -5,7 +5,7 @@ import { resolvePicGo } from './picgo-core';
 import { saveDevicePicGoSettings, picGoVaultScope } from './device-picgo-settings';
 import './obridge-setting-tab.css';
 import { CustomWidgetManager } from './custom-widget-manager';
-import { useRenderStore } from './store/RenderStore';
+import { CustomThemeManager } from './custom-theme-manager';
 
 let settingsSequence = 0;
 
@@ -28,7 +28,7 @@ export class OBridgeSettingTab extends PluginSettingTab {
     navigation.setAttribute('aria-label', 'OBridge 设置分类');
     containerEl.append(navigation);
     const categories = [
-      ['format', '排版设置'], ['widgets', '自定义小部件'], ['images', '图床设置'],
+      ['format', '排版设置'], ['themes', '自定义主题'], ['widgets', '自定义小部件'], ['images', '图床设置'],
     ] as const;
     const panels = new Map<string, HTMLElement>();
     const buttons: HTMLButtonElement[] = [];
@@ -83,66 +83,7 @@ export class OBridgeSettingTab extends PluginSettingTab {
         await this.obridge.saveSettings();
       });
     });
-    const folderRow = new Setting(format).setName('CSS 主题文件夹')
-      .setDesc('填写仓库内的文件夹路径，例如「附件/排版主题」。保存时会把现有主题迁入该文件夹。');
-    const feedback = folderRow.descEl.appendChild(document.createElement('div'));
-    feedback.className = 'obridge-theme-path-error';
-    feedback.id = `${prefix}-css-folder-error`;
-    feedback.setAttribute('role', 'alert');
-    const themeFile = document.createElement('input');
-    themeFile.type = 'file';
-    themeFile.accept = '.css,text/css';
-    themeFile.hidden = true;
-    format.append(themeFile);
-    let folderInput: HTMLInputElement;
-    const updateThemes = async (action: 'save' | 'import' | 'reload', file?: File) => {
-      if (this.updatingThemes) return;
-      this.updatingThemes = true;
-      feedback.textContent = '';
-      folderInput.removeAttribute('aria-invalid');
-      try {
-        const messages = action === 'save' ? await assets.setThemeFolder(folderInput.value) : [];
-        if (action === 'save') folderInput.value = assets.themeFolder;
-        if (file) await assets.importTheme(file.name, await file.text());
-        messages.push(...await assets.loadThemes());
-        populateThemes();
-        useRenderStore.getState().setRenderVersion();
-        if (messages.length) new Notice(messages.join('\n'), 10000);
-        else new Notice(action === 'save' ? '已保存主题文件夹。' : action === 'import' ? '已导入 CSS 主题。' : '已重新读取 CSS 主题。');
-      } catch (error) {
-        feedback.textContent = (error as Error).message;
-        if (action === 'save') folderInput.setAttribute('aria-invalid', 'true');
-      } finally {
-        this.updatingThemes = false;
-      }
-    };
-    folderRow.addText(text => {
-      folderInput = text.setValue(assets.themeFolder).inputEl;
-      folderInput.setAttribute('aria-label', 'CSS 主题文件夹');
-      folderInput.setAttribute('aria-describedby', feedback.id);
-      folderInput.addEventListener('keydown', event => {
-        if (event.key !== 'Enter') return;
-        event.preventDefault();
-        void updateThemes('save');
-      });
-    }).addButton(button => button.setButtonText('保存').onClick(() => { void updateThemes('save'); }));
-    new Setting(format).setName('CSS 主题文件')
-      .setDesc('导入会把 CSS 复制到已保存的文件夹，也可直接将 CSS 文件放进去。')
-      .addButton(button => button.setButtonText('导入 CSS').onClick(() => {
-        if (this.updatingThemes) return;
-        if (folderInput.value.trim() !== assets.themeFolder) {
-          feedback.textContent = '请先保存主题文件夹，再导入 CSS。';
-          folderInput.focus();
-          return;
-        }
-        themeFile.click();
-      }))
-      .addButton(button => button.setButtonText('重新读取').onClick(() => { void updateThemes('reload'); }));
-    themeFile.addEventListener('change', () => {
-      const file = themeFile.files?.[0];
-      themeFile.value = '';
-      if (file) void updateThemes('import', file);
-    });
+    new CustomThemeManager(panels.get('themes')!, this.obridge, populateThemes);
     new Setting(format).setName('代码高亮').addDropdown(dropdown => {
       for (const highlight of this.obridge.assetsManager.highlights) dropdown.addOption(highlight.name, highlight.name);
       dropdown.setValue(settings.defaultHighlight).onChange(async value => {

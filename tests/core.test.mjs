@@ -271,172 +271,93 @@ test('restored platform toolbar, live theme selection and Xiaohongshu text/cards
   mount.remove();
 });
 
-test('a configured theme folder accepts imports and manually added CSS across reload and exports', async () => {
-  const f = fixture({ 'note.md': '# Heading\n\n## Chapter\n\nBody' });
-  const adapter = f.app.vault.adapter;
-  const stored = new Map();
-  const folders = new Set(['.obsidian']);
-  adapter.exists = async path => stored.has(path) || folders.has(path);
-  adapter.mkdir = async path => { folders.add(path); };
-  adapter.list = async path => ({ files: [...stored.keys()].filter(file => file.slice(0, file.lastIndexOf('/')) === path), folders: [] });
-  adapter.write = async (path, css) => { stored.set(path, css); };
-  adapter.read = async path => stored.get(path);
-  adapter.copy = async (source, path) => { stored.set(path, stored.get(source)); };
-  adapter.remove = async path => { stored.delete(path); };
-  AssetsManager.setup(f.app, { id: 'obridge' });
-  const assets = AssetsManager.getInstance();
-  const previousThemes = assets.themes;
-  const settings = NMPSettings.getInstance();
-  const saved = NMPSettings.allSettings();
-  const css = ':root { background-color:#faefdb } h2 { color:#654321 } .note-to-mp + h2 { color:red }';
-  const folder = '附件/排版主题';
-  const originalPath = folder + '/奶油.CSS';
-  const nextFolder = '资源/排版主题';
-  const path = nextFolder + '/奶油.CSS';
-  const configPath = '.obsidian/obridge-theme-folder.json';
+test('theme migration preserves original settings, source CSS, and all old binding forms', async () => {
+  const folder = '@附件/主题';
+  const config = '.obsidian/obridge-theme-folder.json';
+  const path = folder + '/奶油.CSS';
+  const dataPath = '.obsidian/plugins/obridge/data.json';
   const id = 'css:奶油.css';
-  const host = document.createElement('div');
-  const outside = document.createElement('h2');
-  document.body.append(host, outside);
-  let preview;
-  try {
-    assert.deepEqual(await assets.setThemeFolder(folder.replaceAll('/', '\\') + '\\'), []);
-    await assets.importTheme('奶油.CSS', css);
-    await assert.rejects(assets.importTheme('奶油.css', 'h2 {color:red}'), /同名/);
-    await assert.rejects(assets.importTheme('invalid.css', 'h2 { color:red'), /第 1 行语法错误/);
-    await assert.rejects(assets.importTheme('remote.css', '@import "remote.css"; h2 {color:red}'), /@import/);
-    await assert.rejects(assets.setThemeFolder('../outside'), /相对路径/);
-    await assert.rejects(assets.setThemeFolder('.obsidian/plugins/obridge/styles'), /插件目录之外/);
-    assert.equal(JSON.parse(stored.get(configPath)), folder);
-    stored.set(folder + '/手动.css', 'p { color: teal }');
-    assert.deepEqual(await assets.loadThemes(), []);
-    assert.equal(assets.getTheme(id).name, '奶油');
-    assert.ok(assets.getTheme('css:手动.css'));
-    assert.equal(stored.get(originalPath), css);
-    assert.ok(!stored.has('OBridge Themes/奶油.CSS'));
-    settings.defaultStyle = id;
-    settings.customCSSNote = 'old-missing-note.md';
-    const render = new LocalRender(f.app, f.note);
-    await render.render(host);
-    host.append(outside);
-    assert.equal(getComputedStyle(host.querySelector('.obridge-article h2')).color, 'rgb(101, 67, 33)');
-    assert.notEqual(getComputedStyle(outside).color, 'rgb(255, 0, 0)');
-    for (const target of ['clipboard', 'document']) {
-      const output = new DOMParser().parseFromString(await render.output(host, target), 'text/html');
-      assert.equal(output.querySelector('h2').style.color, 'rgb(101, 67, 33)');
-      assert.equal(output.querySelector('.obridge-article').style.backgroundColor, 'rgb(250, 239, 219)');
-    }
-    render.dispose();
-    host.replaceChildren();
-
-    const save = adapter.write;
-    adapter.write = async (target, content) => {
-      if (target === configPath) throw new Error('temporary settings write failure');
-      await save(target, content);
-    };
-    await assert.rejects(assets.setThemeFolder('未保存的目录'), /temporary settings write failure/);
-    assert.equal(assets.themeFolder, folder);
-    assert.equal(stored.get(originalPath), css);
-    assert.equal(JSON.parse(stored.get(configPath)), folder);
-    adapter.write = save;
-    assert.deepEqual(await assets.setThemeFolder(nextFolder), []);
-    assert.equal(stored.get(path), css);
-    assert.ok(!stored.has(originalPath));
-    assert.ok(stored.has(nextFolder + '/手动.css'));
-    assert.equal(JSON.parse(stored.get(configPath)), nextFolder);
-    stored.set(path, css.replace('#654321', '#345678'));
-    AssetsManager.setup(f.app, { id: 'obridge' });
-    await assets.loadAssets();
-    assert.equal(assets.themeFolder, nextFolder);
-    localStorage.removeItem('obridge-card-settings');
-    usePluginStore.getState().setApp(f.app);
-    useRenderStore.getState().setNote(f.note);
-    preview = createPreview(host);
-    const waitFor = async predicate => {
-      for (let attempt = 0; attempt < 80 && !predicate(); attempt++) await new Promise(resolve => setTimeout(resolve, 5));
-      assert.ok(predicate());
-    };
-    await waitFor(() => host.querySelector('.obridge-article h2'));
-    Array.from(host.querySelectorAll('[role="tab"]')).find(tab => tab.textContent.includes('小红书')).click();
-    await waitFor(() => host.querySelectorAll('.md-to-image-page-frame h2').length >= 2);
-    for (const heading of host.querySelectorAll('.md-to-image-page-frame h2')) {
-      assert.equal(getComputedStyle(heading).color, 'rgb(52, 86, 120)');
-    }
-  } finally {
-    preview?.unmount();
-    host.remove();
-    outside.remove();
-    assets.themes = previousThemes;
-    NMPSettings.loadSettings(saved);
-  }
-});
-
-test('startup moves imported CSS out of the plugin directory and retries interrupted moves safely', async () => {
-  const f = fixture();
-  f.app.vault.configDir = '.obsidian-device';
-  const legacy = '.obsidian-device/plugins/obridge/themes';
-  const destination = '.obsidian-device/obridge-themes';
-  const historical = 'OBridge Themes';
-  const linkedPath = '附件/Linked.css';
-  const linkedConfig = '.obsidian-device/obridge-theme-files.json';
-  const original = 'h2 { color: teal }';
-  const other = 'h2 { color: purple }';
-  const files = new Map([
-    [`${legacy}/Cream.css`, original],
-    [`${legacy}/New.css`, original],
-    [`${legacy}/notes.txt`, 'unrelated'],
-    [`${historical}/cream.CSS`, other],
-    [linkedPath, other],
-    [linkedConfig, JSON.stringify([linkedPath])],
-  ]);
-  const folders = new Set(['.obsidian-device', legacy, destination, historical]);
+  const css = ':root { background-color:#faefdb } h2 { color:#654321 }';
+  const sources = {
+    'default.md': '## Heading',
+    'old.md': '---\n样式: css:奶油.css\n---\n\n## Heading',
+    'mapped.md': '---\n版式: css:奶油.css\n---\n\n## Heading',
+    'legacy.md': '---\n自定义样式笔记: styles/legacy.md\n---\n\n## Heading',
+    'styles/legacy.md': '.note-to-mp h2 { color: teal }',
+    'other/legacy.md': '.note-to-mp h2 { color: red }',
+    'expert.md': 'frontmatter:\n  theme: 版式',
+  };
+  const f = fixture(sources);
+  const original = { defaultStyle: id, customWidgets: [customSample()], expertSettingsNote: 'expert.md', oldOption: { enabled: true } };
+  const originalText = JSON.stringify(original, null, 2);
+  const stored = new Map([[config, JSON.stringify(folder)], [path, css], [dataPath, originalText], [folder + '/坏.css', 'h2 {']]);
   const adapter = f.app.vault.adapter;
-  adapter.exists = async path => folders.has(path) || files.has(path);
-  adapter.list = async path => ({
-    files: Array.from(files.keys()).filter(file => file.slice(0, file.lastIndexOf('/')) === path),
-    folders: [],
-  });
-  adapter.read = async path => files.get(path);
-  adapter.write = async (path, content) => { files.set(path, content); };
-  let copies = 0;
-  adapter.copy = async (source, target) => {
-    assert.ok(!files.has(target));
-    files.set(target, files.get(source));
-    copies++;
-  };
-  let failRemoval = true;
-  adapter.remove = async path => {
-    if (failRemoval && path.endsWith('/New.css')) throw new Error('temporary error');
-    files.delete(path);
-  };
+  let available = true;
+  adapter.exists = async path => stored.has(path) || (path === folder && available) || Object.hasOwn(sources, path);
+  adapter.list = async () => ({ files: [...stored.keys()].filter(file => file.startsWith(folder + '/')), folders: [] });
+  adapter.write = async (path, value) => { stored.set(path, value); };
+  adapter.read = async path => stored.get(path) ?? sources[path];
+  const settingsBefore = NMPSettings.allSettings();
   AssetsManager.setup(f.app, { id: 'obridge' });
   const assets = AssetsManager.getInstance();
   const previousThemes = assets.themes;
+  const plugin = new OBridgePlugin();
+  plugin.app = f.app;
+  plugin.manifest = { id: 'obridge' };
+  plugin.assetsManager = assets;
+  plugin.loadData = async () => JSON.parse(stored.get(dataPath));
+  plugin.saveData = async data => { stored.set(dataPath, JSON.stringify(data)); };
+  const mount = document.createElement('div');
+  document.body.append(mount);
   try {
-    await assets.loadAssets();
-    assert.equal(files.get(`${destination}/cream.CSS`), other);
-    assert.ok(!files.has(`${historical}/cream.CSS`));
-    assert.equal(files.get(`${destination}/Cream (旧版).css`), original);
-    assert.equal(files.get(`${destination}/New.css`), original);
-    assert.ok(!files.has(`${legacy}/Cream.css`));
-    assert.ok(files.has(`${legacy}/New.css`));
-    assert.ok(files.has(`${legacy}/notes.txt`));
-    assert.ok(assets.getTheme('css:new.css'));
-    assert.ok(assets.getTheme('css:linked.css'));
-    assert.equal(files.get(linkedPath), other);
-    assert.deepEqual(JSON.parse(files.get(linkedConfig)), []);
+    NMPSettings.loadSettings(original);
+    const settings = NMPSettings.getInstance();
+    const scanned = await assets.readLegacyThemeDefinitions(true);
+    assert.deepEqual(scanned.themes.map(row => row.definition), [{ id, name: '奶油', css }]);
+    assert.match(scanned.errors[0], /坏.css/);
+    const migrated = scanned.themes.map(row => row.definition);
+    const backup = await plugin.saveCustomThemes(migrated, settings.customThemes, true);
+    assert.equal(stored.get(backup), originalText);
+    assert.equal(stored.get(path), css);
+    assert.deepEqual(await plugin.loadData(), { ...original, customThemes: migrated });
+    assert.deepEqual(scanned.themes.map(row => row.definition), settings.customThemes);
 
-    failRemoval = false;
-    await assets.loadAssets();
-    assert.equal(copies, 4);
-    assert.ok(!files.has(`${legacy}/New.css`));
+    // Read-back corruption restores every byte and leaves the loaded definitions intact.
+    const beforeFailure = stored.get(dataPath);
+    const save = plugin.saveData;
+    plugin.saveData = async data => save({ ...data, oldOption: 'corrupted' });
+    await assert.rejects(plugin.saveCustomThemes([{ ...migrated[0], css: 'h2 { color: red }' }], settings.customThemes), /回读校验失败/);
+    assert.equal(stored.get(dataPath), beforeFailure);
+    assert.deepEqual(settings.customThemes, migrated);
+    plugin.saveData = save;
 
-    folders.delete(legacy);
-    await assets.loadAssets();
-    assert.ok(assets.getTheme('css:cream (旧版).css'));
-    assert.ok(assets.getTheme('css:new.css'));
+    available = false;
+    await assets.loadThemes();
+    assert.equal(assets.getTheme(id).name, '奶油');
+    for (const name of ['default.md', 'old.md', 'mapped.md', 'legacy.md']) {
+      const render = new LocalRender(f.app, f.files.get(name));
+      await render.render(mount);
+      assert.deepEqual(render.warnings, []);
+      const expected = name === 'legacy.md' ? 'rgb(0, 128, 128)' : 'rgb(101, 67, 33)';
+      assert.equal(getComputedStyle(mount.querySelector('h2')).color, expected);
+      for (const target of ['clipboard', 'document']) {
+        const output = new DOMParser().parseFromString(await render.output(mount, target), 'text/html');
+        assert.equal(output.querySelector('h2').style.color, name === 'legacy.md' ? 'teal' : expected);
+      }
+      render.dispose();
+    }
+
+    delete sources['styles/legacy.md'];
+    const missing = new LocalRender(f.app, f.files.get('legacy.md'));
+    await missing.render(mount);
+    assert.match(missing.warnings.join(' '), /styles\/legacy.md/);
+    assert.equal(getComputedStyle(mount.querySelector('h2')).color, 'rgb(101, 67, 33)');
+    assert.match(await missing.output(mount, 'clipboard'), /Heading/);
+    missing.dispose();
   } finally {
+    mount.remove();
     assets.themes = previousThemes;
+    NMPSettings.loadSettings(settingsBefore);
   }
 });
 
@@ -464,7 +385,11 @@ test('custom LESS note refreshes preview and copied output, and failed compilati
     sources[path] = '```less\n.note-to-mp { color: @missing; }\n```';
     f.files.get(path).stat.mtime++;
     const broken = new LocalRender(f.app, f.note);
-    await assert.rejects(broken.render(mount), /missing/);
+    await broken.render(mount);
+    assert.match(broken.warnings.join(" "), /missing/);
+    assert.equal(mount.querySelector("h1").textContent, "Heading");
+    assert.match(await broken.output(mount), /Heading/);
+    assert.doesNotMatch(broken.css, /@missing/);
     broken.dispose();
     // Correcting a failed read must work even if the host retains that mtime.
     sources[path] = '```less\n.note-to-mp { background-color: #e6ece3; }\n```';
@@ -483,6 +408,68 @@ test('custom LESS note refreshes preview and copied output, and failed compilati
     assets.customNotePath = '';
     mount.remove();
   }
+});
+
+test('missing per-note CSS preserves the selected theme, export, and recovery after removing the property', async () => {
+  const settings = NMPSettings.getInstance();
+  const saved = settings.customCSSNote;
+  settings.customCSSNote = '';
+  const sources = { 'article.md': '---\n样式: removed-theme\n自定义样式笔记: styles/missing.md\n---\n# Heading\n\nBody' };
+  const f = fixture(sources);
+  const assets = AssetsManager.getInstance();
+  const themes = assets.themes;
+  AssetsManager.setup(f.app, { id: 'obridge', version: '0.1.33' });
+  assets.themes = [...themes, { name: 'Selected', className: 'selected', css: '.note-to-mp h1 { color: #123456; }' }];
+  const mount = document.createElement('div');
+  try {
+    const render = new LocalRender(f.app, f.note, { theme: 'selected' });
+    await render.render(mount);
+    assert.equal(mount.querySelector('h1').textContent, 'Heading');
+    assert.match(render.warnings.join('\n'), /旧样式引用.*styles\/missing.md/s);
+    assert.match(render.warnings.join('\n'), /无法确认主题引用.*removed-theme/);
+    const output = document.createElement('div');
+    output.innerHTML = await render.output(mount);
+    assert.equal(output.querySelector('h1').style.color, 'rgb(18, 52, 86)');
+    assert.doesNotMatch(output.textContent, /预览提示|找不到/);
+    render.dispose();
+    sources['article.md'] = '# Heading\n\nBody';
+    const fixed = new LocalRender(f.app, f.note, { theme: 'selected' });
+    await fixed.render(mount);
+    assert.deepEqual(fixed.warnings, []);
+    assert.match(fixed.css, /#123456/);
+    fixed.dispose();
+  } finally { settings.customCSSNote = saved; assets.themes = themes; }
+});
+
+test('preview shows a missing-style warning while theme switching and copy remain available', async () => {
+  const settings = NMPSettings.getInstance();
+  const saved = { customCSSNote: settings.customCSSNote, defaultStyle: settings.defaultStyle };
+  settings.customCSSNote = '';
+  const f = fixture({ 'article.md': '---\n自定义样式笔记: styles/missing.md\n---\n# Heading\n\nBody' });
+  const assets = AssetsManager.getInstance();
+  const themes = assets.themes;
+  AssetsManager.setup(f.app, { id: 'obridge', version: '0.1.33' });
+  assets.themes = [...themes, { name: 'Selected', className: 'selected', css: '.note-to-mp h1 { color: #123456; }' }];
+  usePluginStore.getState().setApp(f.app);
+  usePluginStore.getState().setPlugin({ saveSettings: async () => {} });
+  useRenderStore.getState().setNote(f.note);
+  const mount = document.createElement('div');
+  document.body.append(mount);
+  const root = createPreview(mount);
+  const wait = async condition => { for (let i = 0; i < 100 && !condition(); i++) await new Promise(resolve => setTimeout(resolve, 5)); assert.ok(condition()); };
+  try {
+    await wait(() => mount.querySelector('[aria-label="预览提示"]'));
+    assert.match(mount.querySelector('[aria-label="预览提示"]').textContent, /styles\/missing.md/);
+    assert.equal(mount.querySelector('[role="alert"]'), null);
+    assert.equal(mount.querySelector('h1').textContent, 'Heading');
+    assert.equal(mount.querySelector('[aria-label="导出 HTML"]').disabled, false);
+    const select = mount.querySelector('[aria-label="排版主题"]');
+    select.value = 'selected';
+    select.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await wait(() => mount.querySelector('.obridge-article') && mount.querySelector('style')?.textContent.includes('#123456'));
+    assert.equal(mount.querySelector('[aria-label="导出 HTML"]').disabled, false);
+    assert.equal(mount.querySelector('[aria-label="复制富文本"], [aria-label="上传图片并复制整篇"]').disabled, false);
+  } finally { root.unmount(); mount.remove(); Object.assign(settings, saved); assets.themes = themes; }
 });
 
 test('Xiaohongshu card preview carries compiled custom styles into its PNG export track', async () => {

@@ -33,9 +33,19 @@
 .Root .FloatingActions .CopyButton:hover:not(:disabled) { background: var(--interactive-accent-hover) !important; }
 .Root button:disabled { opacity: .45; cursor: not-allowed; }
 .Feedback, .Warning, .Error { margin: 0 0 16px; padding: 10px 14px; border-radius: 8px; font-size: 12px; line-height: 1.6; background: var(--background-primary); color: var(--text-muted); }
-.Warning { padding-left: 30px; border: 1px solid var(--background-modifier-border); }
+.Root .Warning, .Root .Error {
+  color: var(--text-normal, #222);
+  background: var(--background-primary, #fff);
+  border: 1px solid var(--background-modifier-border, #ccc);
+  border-left: 4px solid var(--text-error, #b42318);
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.Warning ul { margin: 6px 0 0; padding-left: 20px; }
 .Warning li + li { margin-top: 4px; }
-.Error { color: var(--text-error); background: var(--background-modifier-error); }
 .EmptyState { min-height: 220px; padding: 32px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; color: var(--text-muted); }
 .EmptyState svg { width: 32px; height: 32px; }
 .EmptyState strong { font-size: 15px; color: var(--text-normal); }

@@ -49,7 +49,8 @@ function LocalPreview({ host }: { host: HTMLElement }) {
   const [text, setText] = useState('');
   const [warnings, setWarnings] = useState<string[]>([]);
   const assets = AssetsManager.getInstance();
-  const theme = (assets.getTheme(NMPSettings.getInstance().defaultStyle) ?? assets.defaultTheme).className;
+  const defaultStyle = NMPSettings.getInstance().defaultStyle;
+  const theme = (assets.getTheme(defaultStyle) ?? assets.defaultTheme).className;
   const native = isNativePlatform(platform);
   const showCards = platform === 'redbook' && redbookMode === 'cards';
 
@@ -66,7 +67,7 @@ function LocalPreview({ host }: { host: HTMLElement }) {
       useRenderStore.getState().setRenderVersion();
     }
     else { setHighlight(value); settings.defaultHighlight = value; }
-    void usePluginStore.getState().plugin.saveData(NMPSettings.allSettings());
+    void usePluginStore.getState().plugin.saveSettings(false).catch(error => new Notice('保存排版设置失败：' + error.message));
   }
 
 
@@ -83,7 +84,7 @@ function LocalPreview({ host }: { host: HTMLElement }) {
     if (!container) return;
     container.replaceChildren();
     if (!note || note.extension.toLowerCase() !== 'md') { setLoading(false); return; }
-    const render = new LocalRender(app, note, { platform, theme, highlight });
+    const render = new LocalRender(app, note, { platform, theme: defaultStyle, highlight });
     const staging = document.createElement('div');
     staging.hidden = true;
     container.append(staging);
@@ -107,7 +108,7 @@ function LocalPreview({ host }: { host: HTMLElement }) {
     }).catch(cause => { if (active) setError(String(cause.message || cause)); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; uploadController.current?.abort(); render.dispose(); staging.remove(); };
-  }, [app, note, version, platform, theme, highlight, lineNumber]);
+  }, [app, note, version, platform, defaultStyle, highlight, lineNumber]);
 
   async function output(kind: 'clipboard' | 'html' | 'markdown') {
     const uploadCopy = NMPSettings.getInstance().uploadCopy;
@@ -188,7 +189,7 @@ function LocalPreview({ host }: { host: HTMLElement }) {
         <label className={styles.CheckboxLabel}><input type="checkbox" aria-label="代码行号" checked={lineNumber} onChange={event => {
           setLineNumber(event.target.checked);
           NMPSettings.getInstance().lineNumber = event.target.checked;
-          void usePluginStore.getState().plugin.saveData(NMPSettings.allSettings());
+          void usePluginStore.getState().plugin.saveSettings(false).catch(error => new Notice('保存排版设置失败：' + error.message));
         }} />代码行号</label>
       </div> : null}
       {platform === 'redbook' ? <div className={styles.ModeSwitch} aria-label="小红书输出方式">
@@ -236,7 +237,11 @@ function LocalPreview({ host }: { host: HTMLElement }) {
     <div className={styles.Viewport} id={panelId} role="tabpanel" aria-labelledby={`${panelId}-tab-${platform}`} tabIndex={0}>
       {(!note || note.extension.toLowerCase() !== 'md') ? <div className={styles.EmptyState}><FileTextIcon aria-hidden="true" /><strong>打开笔记，开始预览</strong><p>选择一篇 Markdown 笔记，即可排版、复制与导出。</p></div> : null}
       {loading ? <p className={styles.Feedback} role="status">正在渲染…</p> : null}
-      {error ? <p className={styles.Error} role="alert">渲染失败：{error}</p> : null}
+      {error ? <div className={styles.Error} role="alert">渲染失败：{error}</div> : null}
+      {warnings.length ? <div className={styles.Warning} role="status" aria-label="预览提示">
+        <strong>预览提示</strong>
+        <ul>{warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>
+      </div> : null}
       <div className={styles.Article} data-platform={platform} ref={containerRef} hidden={platform === 'redbook'} />
       {platform === 'redbook' && ready && showCards ? <div className={styles.Cards}><MdToImageConverter htmlContent={cardHTML} onCopyText={copyText} ownerDocument={document} compactToolbar exportButtonHost={exportHost} settingsButtonHost={settingsHost} settingsPanelHost={settingsPanelHost} /></div> : null}
       {platform === 'redbook' && ready && !showCards ? <pre className={styles.Text}>{text}</pre> : null}

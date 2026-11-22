@@ -31,11 +31,13 @@ import './styles.css';
 import { WidgetsModal } from './widgets-modal';
 import { cleanMathCache } from './core/markdown/math';
 import { loadDevicePicGoSettings, picGoVaultScope } from './device-picgo-settings';
+import { CustomTheme, validateCustomThemes } from './themes/custom-themes';
 
 export default class OBridgePlugin extends Plugin {
   assetsManager: AssetsManager;
   private widgetsModal: WidgetsModal | null = null;
   private previewModal: NotePreviewModal | null = null;
+  private settingsWrites: Promise<void> = Promise.resolve();
 
   async onload() {
     AssetsManager.setup(this.app, this.manifest);
@@ -68,9 +70,65 @@ export default class OBridgePlugin extends Plugin {
       new Notice('无法读取或保存本机图床路径，请在图床设置中重新填写并保存。');
     }
   }
-  async saveSettings() {
-    await this.saveData(NMPSettings.allSettings());
-    useRenderStore.getState().setRenderVersion();
+  async saveSettings(refreshPreview = true) {
+    await this.queueSettingsWrite(async () => {
+      const next = { ...await this.loadData(), ...NMPSettings.allSettings() };
+      delete next.picgo;
+      await this.saveData(next);
+      if (refreshPreview) useRenderStore.getState().setRenderVersion();
+    });
+  }
+  private queueSettingsWrite(write: () => Promise<void>): Promise<void> {
+    const pending = this.settingsWrites.then(write);
+    this.settingsWrites = pending.catch(() => {});
+    return pending;
+  }
+  async saveCustomThemes(themes: CustomTheme[], expected: CustomTheme[], backup = false): Promise<string> {
+    let backupPath = '';
+    await this.queueSettingsWrite(async () => {
+      const settings = NMPSettings.getInstance();
+      if (settings.customThemes !== expected) throw new Error('主题已变更，请重新读取后再保存。');
+      const validated = validateCustomThemes(themes);
+      const adapter = this.app.vault.adapter;
+      const dir = this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`;
+      const path = dir + '/data.json';
+      const existed = await adapter.exists(path);
+      const original = existed ? await adapter.read(path) : '{}';
+      const data = JSON.parse(original) ?? {};
+      if (typeof data !== 'object' || Array.isArray(data)) throw new Error('插件设置格式不正确。');
+      const current = settings.customThemesError ? settings.customThemesRaw : expected;
+      const raw = Object.prototype.hasOwnProperty.call(data, 'customThemes') ? data.customThemes : [];
+      const stored = settings.customThemesError ? raw : validateCustomThemes(raw);
+      if (JSON.stringify(stored) !== JSON.stringify(current)) throw new Error('磁盘上的主题已变更，请重载插件后重试。');
+      const next = { ...data, customThemes: validated };
+      if (backup) {
+        backupPath = `${dir}/data.before-theme-migration-${Date.now()}.json`;
+        await adapter.write(backupPath, original);
+        if (await adapter.read(backupPath) !== original) throw new Error('迁移备份回读校验失败。');
+      }
+      try {
+        await this.saveData(next);
+        if (JSON.stringify(await this.loadData()) !== JSON.stringify(next)) throw new Error('主题设置回读校验失败。');
+      } catch (error) {
+        try {
+          if (existed) {
+            await adapter.write(path, original);
+            if (await adapter.read(path) !== original) throw new Error('回滚回读校验失败。');
+          } else if (await adapter.exists(path)) {
+            await adapter.remove(path);
+          }
+        } catch (rollbackError) {
+          throw new Error(`${(error as Error).message} 回滚失败：${(rollbackError as Error).message} ${backupPath}`);
+        }
+        throw error;
+      }
+      settings.customThemes = validated;
+      settings.customThemesError = '';
+      settings.customThemesRaw = undefined;
+      await this.assetsManager.loadThemes();
+      useRenderStore.getState().setRenderVersion();
+    });
+    return backupPath;
   }
   async activateView(note?: TFile) {
     if (note) useRenderStore.getState().setNote(note);
