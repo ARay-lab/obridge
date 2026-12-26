@@ -466,7 +466,8 @@ test('preview shows a missing-style warning while theme switching and copy remai
   const root = createPreview(mount);
   const wait = async condition => { for (let i = 0; i < 100 && !condition(); i++) await new Promise(resolve => setTimeout(resolve, 5)); assert.ok(condition()); };
   try {
-    await wait(() => mount.querySelector('[aria-label="预览提示"]'));
+    const previewReady = () => mount.querySelector('[aria-label="预览提示"]') && !mount.textContent.includes('正在渲染…');
+    await wait(previewReady);
     assert.match(mount.querySelector('[aria-label="预览提示"]').textContent, /styles\/missing.md/);
     assert.equal(mount.querySelector('[role="alert"]'), null);
     assert.equal(mount.querySelector('h1').textContent, 'Heading');
@@ -474,7 +475,7 @@ test('preview shows a missing-style warning while theme switching and copy remai
     const select = mount.querySelector('[aria-label="排版主题"]');
     select.value = 'selected';
     select.dispatchEvent(new window.Event('change', { bubbles: true }));
-    await wait(() => mount.querySelector('.obridge-article') && mount.querySelector('style')?.textContent.includes('#123456'));
+    await wait(() => previewReady() && mount.querySelector('.obridge-article') && mount.querySelector('style')?.textContent.includes('#123456'));
     assert.equal(mount.querySelector('[aria-label="导出 HTML"]').disabled, false);
     assert.equal(mount.querySelector('[aria-label="复制富文本"], [aria-label="上传图片并复制整篇"]').disabled, false);
   } finally { root.unmount(); mount.remove(); Object.assign(settings, saved); assets.themes = themes; }
