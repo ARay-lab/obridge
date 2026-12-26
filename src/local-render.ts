@@ -1,4 +1,5 @@
-import { App, Component, MarkdownRenderer, TFile, sanitizeHTMLToDom, loadMermaid, parseYaml } from 'obsidian';
+import { noteProperties } from './core/markdown/source';
+import { App, Component, MarkdownRenderer, TFile, sanitizeHTMLToDom, loadMermaid } from 'obsidian';
 import { MarkedParser } from './core/markdown/parser';
 import { LocalImageManager } from './core/markdown/local-file';
 import { applyCSS } from './core/csstools';
@@ -32,16 +33,14 @@ export class LocalRender implements MDRendererCallback {
   cacheImage(url: string, path: string): void {
     this.images.setImage(url, { resUrl: url, filePath: path, id: this.images.getImageId(), url: null, media_id: null });
   }
-  async render(container: HTMLElement): Promise<void> {
+  async render(container: HTMLElement, snapshot?: string): Promise<void> {
     const document = container.ownerDocument;
     this.component.load();
-    const source = await this.app.vault.cachedRead(this.note);
+    const source = snapshot ?? await this.app.vault.cachedRead(this.note);
     const assets = AssetsManager.getInstance();
     const expert = await assets.loadExpertSettings();
     if (this.disposed) return;
-    const frontmatter = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(source);
-    const metadata = frontmatter ? parseYaml(frontmatter[1]) : {};
-    if (metadata !== null && (typeof metadata !== 'object' || Array.isArray(metadata))) throw new Error('文档属性必须是 YAML 映射。');
+    const metadata = noteProperties(source);
     const property = (key: 'theme' | 'highlight' | 'css'): string | undefined => {
       const legacyField = key === 'theme' ? '样式' : key === 'css' ? '自定义样式笔记' : undefined;
       const mapped = metadata?.[expert.frontmatter[key]];

@@ -20,14 +20,14 @@ await build({
   entryPoints: ['tests/harness.mjs'], bundle: true, platform: 'browser', format: 'cjs', target: 'es2018',
   outfile: '.test-build/harness.cjs', external: [...builtinModules, 'electron'], loader: { '.module.css': 'local-css', '.theme.css': 'text' },
   plugins: [{ name: 'test-obsidian-host', setup(builder) {
-    builder.onResolve({ filter: /^obsidian$/ }, () => ({ path: resolve('tests/obsidian-stub.mjs') }));
+    builder.onResolve({ filter: /^(obsidian|electron)$/ }, () => ({ path: resolve('tests/obsidian-stub.mjs') }));
   } }],
 });
 const { default: core } = await import(pathToFileURL(resolve('.test-build/harness.cjs')));
 const { MarkedParser, stripFrontmatter, applyCSS, compileCSS, LocalImageManager, RedBookParser,
   WorkflowDataManager, NMPSettings, OBridgePlugin, requests, TFile, LocalRender,
   createPreview, usePluginStore, useRenderStore, AssetsManager, WorkspaceWindow, MarkdownRenderer, captureDiagram, mermaidHost,
-  rasterSize, separatorOffsets, avoidImageSplit } = core;
+  rasterSize } = core;
 
 function fixture(sources = {}) {
   const files = new Map(Object.keys(sources).map(path => [path, new TFile(path)]));
@@ -239,8 +239,11 @@ test('original article themes and packaged code highlights work without a legacy
   assets.themes.push({name: 'Local', className: 'local', css: '.note-to-mp { color: green; }'});
 });
 
-test('restored platform toolbar, live theme selection and Xiaohongshu text/cards remain reachable', async () => {
-  const f = fixture({ 'note.md': '# 可用的界面\n\n普通正文' });
+const xhsSource = '---\ntype: xhs\n平台标题: 测试笔记\n---\n# 配图清单\n\n```dataviewjs\nawait dv.view("gallery", { order: ["b.png", "a.png"] });\n```\n\n# 分图脚本\n\n内部脚本\n\n# 正文文案\n\n%% 私密提示 %%\n\n普通正文\n\n第二段 🎈\n\n# 话题标签\n\n```text\n#标签 #生活\n```';
+const buttonNamed = (mount, name) => Array.from(mount.querySelectorAll('button')).find(button => button.textContent === name);
+
+test('article theme and platform selection survive a switch to the standalone Xiaohongshu preview', async () => {
+  const f = fixture({ 'note.md': '# 可用的界面\n\n普通正文', 'post.md': xhsSource });
   usePluginStore.getState().setApp(f.app);
   useRenderStore.getState().setNote(f.note);
   const mount = document.createElement('div');
@@ -251,7 +254,8 @@ test('restored platform toolbar, live theme selection and Xiaohongshu text/cards
     assert.ok(predicate());
   };
   await waitFor(() => mount.querySelector('h1'));
-  assert.equal(mount.querySelectorAll('[role="tab"]').length, 4);
+  assert.equal(mount.querySelectorAll('[role="tab"]').length, 3);
+  assert.doesNotMatch(mount.textContent, /小红书/);
   assert.ok(mount.querySelector('select[aria-label="排版主题"]'));
   assert.ok(mount.querySelector('select[aria-label="代码高亮"]'));
   const theme = mount.querySelector('select[aria-label="排版主题"]');
@@ -260,12 +264,16 @@ test('restored platform toolbar, live theme selection and Xiaohongshu text/cards
   await waitFor(() => mount.querySelector('style')?.textContent.includes('green'));
   mount.querySelectorAll('[role="tab"]')[2].click();
   await waitFor(() => mount.querySelector('[aria-label="复制原始 Markdown"]'));
-  mount.querySelectorAll('[role="tab"]')[3].click();
-  await waitFor(() => mount.querySelector('header [aria-label="切换卡片排版设置"]'));
-  assert.ok(mount.querySelector('[aria-label="导出图片"]'));
-  assert.ok(!mount.textContent.includes('公众号发贴图'));
-  Array.from(mount.querySelectorAll('button')).find(button => button.textContent === '正文文案').click();
-  await waitFor(() => mount.querySelector('pre')?.textContent.includes('普通正文'));
+  useRenderStore.getState().setNote(f.files.get('post.md'));
+  await waitFor(() => buttonNamed(mount, '复制文案'));
+  assert.equal(mount.querySelector('[role="tablist"]'), null);
+  assert.match(mount.textContent, /普通正文/);
+  assert.doesNotMatch(mount.textContent, /内部脚本|私密提示|配图清单|dv.view|话题标签|图文卡片|原始 Markdown/);
+  assert.equal(mount.querySelector('[aria-label="小红书输出方式"], [aria-label="卡片排版设置"], .md-to-image-page-frame'), null);
+  assert.ok(buttonNamed(mount, '导出配图'));
+  useRenderStore.getState().setNote(f.note);
+  await waitFor(() => mount.querySelector('[aria-label="复制原始 Markdown"]'));
+  assert.equal(buttonNamed(mount, '复制标签'), undefined);
   assert.deepEqual(requests, []);
   root.unmount();
   mount.remove();
@@ -458,7 +466,8 @@ test('preview shows a missing-style warning while theme switching and copy remai
   const root = createPreview(mount);
   const wait = async condition => { for (let i = 0; i < 100 && !condition(); i++) await new Promise(resolve => setTimeout(resolve, 5)); assert.ok(condition()); };
   try {
-    await wait(() => mount.querySelector('[aria-label="预览提示"]'));
+    const previewReady = () => mount.querySelector('[aria-label="预览提示"]') && !mount.textContent.includes('正在渲染…');
+    await wait(previewReady);
     assert.match(mount.querySelector('[aria-label="预览提示"]').textContent, /styles\/missing.md/);
     assert.equal(mount.querySelector('[role="alert"]'), null);
     assert.equal(mount.querySelector('h1').textContent, 'Heading');
@@ -466,44 +475,10 @@ test('preview shows a missing-style warning while theme switching and copy remai
     const select = mount.querySelector('[aria-label="排版主题"]');
     select.value = 'selected';
     select.dispatchEvent(new window.Event('change', { bubbles: true }));
-    await wait(() => mount.querySelector('.obridge-article') && mount.querySelector('style')?.textContent.includes('#123456'));
+    await wait(() => previewReady() && mount.querySelector('.obridge-article') && mount.querySelector('style')?.textContent.includes('#123456'));
     assert.equal(mount.querySelector('[aria-label="导出 HTML"]').disabled, false);
     assert.equal(mount.querySelector('[aria-label="复制富文本"], [aria-label="上传图片并复制整篇"]').disabled, false);
   } finally { root.unmount(); mount.remove(); Object.assign(settings, saved); assets.themes = themes; }
-});
-
-test('Xiaohongshu card preview carries compiled custom styles into its PNG export track', async () => {
-  const settings = NMPSettings.getInstance();
-  const saved = settings.customCSSNote;
-  const path = 'styles/card.md';
-  const f = fixture({ 'article.md': '# Card title\n\nBody', [path]: '```less\n@paper: #faf7ed;\n.note-to-mp { background-color: @paper; h1 { color: #304d3e; } }\n```' });
-  AssetsManager.setup(f.app, { id: 'obridge', version: '0.1.2' });
-  settings.customCSSNote = path;
-  AssetsManager.getInstance().customNotePath = '';
-  localStorage.removeItem('obridge-card-settings');
-  usePluginStore.getState().setApp(f.app);
-  useRenderStore.getState().setNote(f.note);
-  const mount = document.createElement('div');
-  document.body.append(mount);
-  const root = createPreview(mount);
-  try {
-    // React mounts asynchronously.
-    for (let i = 0; i < 30 && !mount.querySelector('[role="tab"]'); i++) await new Promise(resolve => setTimeout(resolve, 5));
-    Array.from(mount.querySelectorAll('[role="tab"]')).find(el => el.textContent.includes('小红书')).click();
-    for (let i = 0; i < 40 && !mount.querySelector('.md-to-image-page-frame'); i++) await new Promise(resolve => setTimeout(resolve, 5));
-    const pages = Array.from(mount.querySelectorAll('.md-to-image-page-frame'));
-    assert.ok(pages.length >= 2, 'preview and PNG export tracks both exist');
-    for (const page of pages) {
-      assert.equal(getComputedStyle(page).backgroundColor, 'rgb(250, 247, 237)');
-      assert.equal(getComputedStyle(page.querySelector('h1')).color, 'rgb(48, 77, 62)');
-    }
-    assert.ok(pages[0].querySelector('h1'));
-  } finally {
-    root.unmount(); mount.remove();
-    settings.customCSSNote = saved;
-    AssetsManager.getInstance().customCSS = '';
-    AssetsManager.getInstance().customNotePath = '';
-  }
 });
 
 test('custom theme loads from vault storage before metadata indexing, bypassing an empty cached read', async () => {
@@ -743,12 +718,12 @@ test('locking keeps the selected note editable and unlocking follows the latest 
   assert.equal(state().note.path, next.path);
 });
 
-test('pop-out preview copies through its own window clipboard and renders cards in its document', async () => {
+test('pop-out preview uses its own clipboard for article and XHS copies', async () => {
   const popout = new JSDOM('<!doctype html><html><body></body></html>', { url: 'https://obridge.test', pretendToBeVisual: true });
-  const f = fixture({ 'article.md': '# Popout\n\nBody' });
+  const f = fixture({ 'article.md': '# Popout\n\nBody', 'post.md': xhsSource });
   const copied = [];
   popout.window.ClipboardItem = class { constructor(data) { this.data = data; } };
-  Object.defineProperty(popout.window.navigator, 'clipboard', { value: { write: async items => copied.push(...items) } });
+  Object.defineProperty(popout.window.navigator, 'clipboard', { value: { write: async items => copied.push(...items), writeText: async text => copied.push(text) } });
   popout.window.ResizeObserver = class { observe(node) { assert.equal(node.ownerDocument, popout.window.document); } disconnect() {} };
   useRenderStore.setState({ locked: false });
   usePluginStore.getState().setApp(f.app);
@@ -767,15 +742,16 @@ test('pop-out preview copies through its own window clipboard and renders cards 
     copy.click();
     await waitFor(() => copied.length);
     assert.ok(copied[0] instanceof popout.window.ClipboardItem);
-    mount.querySelectorAll('[role="tab"]')[3].click();
-    await waitFor(() => mount.querySelector('.md-to-image-page-frame'));
-    assert.equal(mount.querySelector('h1').ownerDocument, popout.window.document);
-    assert.ok(mount.querySelector('header [aria-label="切换卡片排版设置"]'));
+    useRenderStore.getState().setNote(f.files.get('post.md'));
+    await waitFor(() => buttonNamed(mount, '复制文案'));
+    buttonNamed(mount, '复制文案').click();
+    await waitFor(() => copied.length === 2);
+    assert.equal(copied[1], '普通正文\n\n第二段 🎈\n\n#标签 #生活');
   } finally { root.unmount(); popout.window.close(); }
 });
 
-test('preview tabs support keyboard navigation and collapsed card settings stay out of keyboard focus', async () => {
-  const f = fixture({ 'article.md': '# Keyboard\n\nBody' });
+test('preview tabs support keyboard navigation and disappear on XHS notes', async () => {
+  const f = fixture({ 'article.md': '# Keyboard\n\nBody', 'post.md': xhsSource });
   usePluginStore.getState().setApp(f.app);
   useRenderStore.setState({ locked: false });
   useRenderStore.getState().setNote(f.note);
@@ -802,33 +778,11 @@ test('preview tabs support keyboard navigation and collapsed card settings stay 
     assert.equal(mount.querySelector('[aria-label="排版主题"]'), null);
     assert.equal(mount.querySelector('[role="tabpanel"]').textContent.includes('正文标题已映射'), false);
     tabs[1].dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'End', bubbles: true }));
-    await waitFor(() => mount.querySelector('[aria-label="卡片排版设置"]'));
-    assert.ok(mount.querySelector('[aria-label="复制文案"]'));
-    assert.ok(mount.querySelector('[aria-label="导出图片"]'));
-    assert.equal(mount.querySelector('[aria-label="导出 HTML"]'), null);
-    const panel = mount.querySelector('[aria-label="卡片排版设置"]');
-    const toggle = mount.querySelector('header [aria-label="切换卡片排版设置"]');
-    const viewport = mount.querySelector('[role="tabpanel"]');
-    assert.equal(viewport.textContent.includes('去小红书'), false);
-    assert.equal(viewport.textContent.includes('尺寸 ('), false);
-    assert.equal(viewport.querySelector('[aria-label="切换卡片排版设置"]'), null);
-    assert.equal(viewport.contains(panel), false, 'settings must live outside the scrolling article');
-    assert.ok(panel.closest('[data-obridge-settings-layer]'));
-    assert.equal(toggle.getAttribute('aria-controls'), panel.id);
-    assert.equal(panel.hasAttribute('inert'), true);
-    toggle.click();
-    await waitFor(() => toggle.getAttribute('aria-expanded') === 'true');
-    assert.equal(panel.hasAttribute('inert'), false);
-    mount.querySelector('[aria-label="收起卡片排版设置"]').click();
-    await waitFor(() => toggle.getAttribute('aria-expanded') === 'false');
-    assert.equal(panel.hasAttribute('inert'), true);
-    assert.equal(document.activeElement, toggle);
-    toggle.click();
-    await waitFor(() => toggle.getAttribute('aria-expanded') === 'true');
-    panel.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    await waitFor(() => toggle.getAttribute('aria-expanded') === 'false');
-    assert.equal(document.activeElement, toggle);
-    assert.equal(mount.querySelectorAll('[role="tab"]').length, 4);
+    await waitFor(() => tabs[2].getAttribute('aria-selected') === 'true');
+    assert.equal(tabs.length, 3);
+    useRenderStore.getState().setNote(f.files.get('post.md'));
+    await waitFor(() => buttonNamed(mount, '复制文案'));
+    assert.equal(mount.querySelectorAll('[role="tab"]').length, 0);
   } finally { root.unmount(); mount.remove(); }
 });
 
@@ -888,7 +842,7 @@ test('nested Mermaid and Excalidraw use their source paths and export the same i
       assert.equal(new DOMParser().parseFromString(fragment, 'text/html').querySelectorAll('img').length, 2);
       assert.match(html, /data:image\/png;base64,c25hcHNob3Q=/);
       assert.equal(root.innerHTML, before);
-      assert.equal(captures, 2, 'copy and cards reuse captured images');
+      assert.equal(captures, 2, 'copy and HTML fragments reuse captured images');
       render.dispose();
       await assert.rejects(render.output(root), /预览已关闭/);
     }
@@ -1002,29 +956,6 @@ test('large raster allocations respect both edge and pixel budgets without stret
     if (Math.min(size.width,size.height) > 1) assert.ok(Math.abs((size.width / size.height) / (w / h) - 1) < 2 / Math.min(size.width, size.height));
   }
   for (const [w,h] of [[0,100],[-1,100],[NaN,10],[10,Infinity]]) assert.throws(() => rasterSize(w,h), /尺寸无效/);
-});
-
-function rect(element, top, height) {
-  element.getBoundingClientRect = () => ({ top, bottom: top + height, height, width: 300, left: 0, right: 300 });
-}
-
-test('hidden nested separators locate following content, collapse adjacent breaks and ignore trailing separators', () => {
-  const container = document.createElement('div');
-  container.innerHTML = '<h1>A</h1><section><p>B</p><hr><hr><p id="c">C</p><hr></section><p id="d">D</p><hr>';
-  rect(container, 100, 1200);
-  rect(container.querySelector('#c'), 500, 100);
-  rect(container.querySelector('#d'), 900, 100);
-  assert.deepEqual(separatorOffsets(container,1200),[0,400,800,1200]);
-});
-
-test('nested images and short captions move intact to the next page', () => {
-  const container = document.createElement('div');
-  container.innerHTML = '<section><figure><img><figcaption>图注</figcaption></figure></section>';
-  rect(container.querySelector('figure'), 450, 280);
-  rect(container.querySelector('img'), 460, 240);
-  assert.equal(avoidImageSplit(container, 600, 0, 500, -100),350);
-  assert.equal(avoidImageSplit(container, 600, 350, 500, -100),600, 'a page that starts at the figure makes progress');
-  assert.equal(avoidImageSplit(container, 800, 0, 500, -100),800, 'no move when the complete figure already fits');
 });
 
 test('responsive SVG snapshots derive a missing measured dimension from viewBox', async () => {
@@ -1330,7 +1261,7 @@ test('widget gallery supports copy and persistent favorites without an editor, i
   } finally {modal.close();settings.favoriteWidgets=previous;if(oldClipboard)Object.defineProperty(window.navigator,'clipboard',oldClipboard);else delete window.navigator.clipboard;}
 });
 
-test('text exports retain formula source and code mappings also apply to card parsing', async () => {
+test('text exports retain formula source and code mappings also apply to Markdown parsing', async () => {
   const f=fixture({'note.md':'公式 $x^2$。\n\n$$\\frac{1}{2}$$'});
   const text=await new RedBookParser(f.app,f.callback).parse(await f.app.vault.cachedRead(f.note));
   assert.match(text,/x\^2/);assert.match(text,/\\frac\{1\}\{2\}/);assert.doesNotMatch(text,/data:image|<svg/);
@@ -1548,7 +1479,7 @@ test('custom manager saves, rolls back storage failure, protects unsaved drafts 
   } finally {manager.dispose();root.remove();NMPSettings.loadSettings(saved);}
 });
 
-test('LocalRender reuses custom inline content for clipboard, HTML and card fragments while native outputs keep platform rules', async () => {
+test('LocalRender reuses custom inline content for clipboard, HTML and document fragments while native outputs keep platform rules', async () => {
   const saved=NMPSettings.allSettings(),settings=NMPSettings.getInstance();
   const f=fixture({'note.md':'> [#obridge-my-note] 测试\n> **正文**'});
   AssetsManager.setup(f.app,{id:'obridge'});const assets=AssetsManager.getInstance();const oldThemes=assets.themes,oldHighlights=assets.highlights;
@@ -1702,4 +1633,214 @@ test('native preview and rich HTML both omit marked content while preserving bod
     }
     render.dispose();
   }
+});
+
+
+async function cliFixture(sources) {
+  const f = fixture(sources);
+  const plugin = new OBridgePlugin(f.app, { id: 'obridge' });
+  const cleanup = [];
+  let handler;
+  plugin.register = callback => cleanup.push(callback);
+  plugin.registerCliHandler = (name, description, flags, run) => {
+    assert.equal(name, 'obridge:copy');
+    assert.ok(flags.path.required && flags.platform.required);
+    handler = run;
+  };
+  core.clipboard.writes.length = 0;
+  await plugin.onload();
+  return {
+    ...f, writes: core.clipboard.writes,
+    copy: async params => JSON.parse(await handler({ path: f.note.path, ...params })),
+    unload() { cleanup.forEach(clean => clean()); plugin.onunload(); },
+  };
+}
+
+test('CLI copies the requested note in all platform formats without opening or changing the preview', async () => {
+  const path = '样例/排版 测试.md';
+  const f = await cliFixture({
+    [path]: '---\ntitle: private-meta\n---\n# 正文\n\n<!-- obridge:wechat-only -->\n刊头\n<!-- /obridge:wechat-only -->\n\n| Name | Qty |\n| --- | --- |\n| A | 2 |\n\n![[pic.png]]',
+    '样例/pic.png': 'PNG', 'other.md': '# Other', 'post.md': xhsSource,
+  });
+  const settings = NMPSettings.getInstance(), saved = settings.uploadCopy;
+  const before = document.body.innerHTML, preview = useRenderStore.getState().note;
+  try {
+    settings.uploadCopy = true; // CLI still defaults to local, even if manual copies upload.
+    f.app.workspace.getActiveFile = () => f.files.get('other.md');
+    for (const platform of ['wechat', 'zhihu', 'sspai', 'redbook']) {
+      const target = platform === 'redbook' ? 'post.md' : path;
+      const result = await f.copy({ platform, path: target });
+      assert.equal(result.ok, true, result.error);
+      assert.equal(result.path, target);
+      assert.equal(result.upload, false);
+      assert.equal(result.format, platform === 'redbook' ? 'text' : 'html');
+      assert.doesNotMatch(JSON.stringify(result), /private-meta|<table>/);
+      const { html, text } = f.writes.at(-1);
+      assert.match(text, /正文/);
+      assert.doesNotMatch(text, /Other|private-meta|<h1>|\.note-to-mp/);
+      if (platform === 'redbook') { assert.equal(html, undefined); continue; }
+      assert.match(html, /data:image\/png;base64,UE5H/);
+      if (platform === 'wechat') {
+        assert.match(html, /style=/);
+        assert.match(html, /刊头/);
+      } else {
+        assert.doesNotMatch(html, /刊头|style=|class=/);
+        assert.doesNotMatch(text, /刊头/);
+        assert.match(html, /<h2>正文<\/h2>/);
+        if (platform === 'sspai') {
+          assert.match(html, /<ul>/);
+          assert.ok(result.warnings.some(warning => warning.includes('表格')));
+        } else assert.match(html, /<table>/);
+      }
+    }
+    assert.equal((await f.copy({ platform: 'sspai', markdown: 'true' })).format, 'markdown');
+    assert.equal(f.writes.length, 5);
+    assert.match(f.writes[4].text, /# 正文/);
+    assert.doesNotMatch(f.writes[4].text, /刊头|private-meta/);
+    assert.equal(f.writes[4].html, undefined);
+    assert.equal(document.body.innerHTML, before);
+    assert.equal(useRenderStore.getState().note, preview);
+  } finally { settings.uploadCopy = saved; f.unload(); }
+});
+
+test('CLI rejects invalid targets, disabled uploads, render failures and empty output before writing', async () => {
+  const f = await cliFixture({ 'article.md': '# Good', 'a.png': 'PNG', 'blank.md': '', 'bad.md': '<!-- obridge:wechat-only -->\nBroken' });
+  const before = document.body.innerHTML;
+  try {
+    for (const params of [
+      { platform: 'unknown' }, { path: '' }, { path: 'a.png' }, { path: '../article.md' },
+      { path: 'missing.md' }, { path: 'blank.md' }, { path: 'bad.md', platform: 'zhihu' },
+      { upload: 'true' }, { markdown: 'true' }, { platform: 'redbook', upload: 'true' },
+    ]) {
+      const result = await f.copy({ platform: 'wechat', ...params });
+      assert.equal(result.ok, false, JSON.stringify(params));
+      assert.ok(result.error);
+    }
+    assert.equal(f.writes.length, 0);
+    assert.equal(document.body.innerHTML, before);
+    assert.equal((await f.copy({ platform: 'wechat' })).ok, true);
+  } finally { f.unload(); }
+});
+
+test('CLI rejects simultaneous copies and never writes an unfinished job after unload', async () => {
+  const f = await cliFixture({ 'article.md': 'Body' });
+  let finish;
+  f.app.vault.cachedRead = () => new Promise(resolve => { finish = resolve; });
+  const pending = f.copy({ platform: 'zhihu' });
+  const second = await f.copy({ platform: 'wechat' });
+  f.unload();
+  finish('# Late result');
+  assert.equal(second.ok, false);
+  assert.equal((await pending).ok, false);
+  assert.equal(f.writes.length, 0);
+  assert.equal(document.querySelector('.obridge-article'), null);
+});
+
+test('XHS uses the studio order, skips duplicates and missing images, and keeps cover ambiguity explicit', async () => {
+  const f = fixture({ '笔记.md': xhsSource });
+  const children = ['a.png', 'cover.png', 'b.png', 'p10.jpg', 'p2.jpg', '01-内页.png', 'alt.psd'].map(name => new TFile(name));
+  f.note.parent = { children };
+  const post = await core.parseXhsPost(f.app, f.note, xhsSource, ' ');
+  assert.equal(post.title, '笔记');
+  assert.deepEqual(post.order, ['b.png', 'a.png']);
+  const order = ['missing.png', ...post.order, 'a.png', 'cover.png'];
+  const gallery = core.xhsGallery(f.note, order);
+  assert.equal(gallery.multipleCovers, false);
+  assert.deepEqual(gallery.images.map(file => file.name), ['cover.png', 'b.png', 'a.png', 'p2.jpg', 'p10.jpg', '01-内页.png']);
+  children.push(new TFile('封面.webp'));
+  const ambiguous = core.xhsGallery(f.note, order);
+  assert.ok(ambiguous.multipleCovers);
+  assert.deepEqual(ambiguous.images, gallery.images.slice(1));
+});
+
+test('XHS preview and CLI keep the first paragraph between horizontal rules', async () => {
+  for (const tail of ['', '\n\n尾段']) {
+    const source = '---\ntype: xhs\nprivate: hidden\n---\n# 正文文案\n\n---\n\n首段\n\n---' + tail;
+    const f = await cliFixture({ 'post.md': source });
+    try {
+      const post = await core.parseXhsPost(f.app, f.note, source);
+      assert.equal(post.body, '首段' + tail);
+      const result = await f.copy({ platform: 'redbook', part: 'body' });
+      assert.ok(result.ok, result.error);
+      assert.deepEqual(f.writes.at(-1), { text: '首段' + tail });
+    } finally { f.unload(); }
+  }
+});
+
+test('XHS agent copies only the requested part, rejects mismatched platforms and never copies the blank template', async () => {
+  const draft = xhsSource.replace('普通正文\n\n第二段 🎈', '').replace('#标签 #生活', '#标签1 #标签2 #标签3');
+  const f = await cliFixture({
+    'post.md': xhsSource, 'template.md': draft, 'article.md': '---\ntype: article\n发布平台: [小红书]\n---\n# 正文文案\n\n跨平台稿',
+    'blank.md': '---\ntype: xhs\n---\n# 分图脚本\n\n禁止复制',
+  });
+  try {
+    const platform = 'redbook';
+    for (const [part, expected] of [
+      ['title', '测试笔记'], ['tags', '#标签 #生活'],
+      ['body', '普通正文\n\n第二段 🎈\n\n#标签 #生活'], [undefined, '普通正文\n\n第二段 🎈\n\n#标签 #生活'],
+    ]) {
+      const result = await f.copy({ platform, part });
+      assert.ok(result.ok, result.error);
+      assert.equal(result.part, part ?? 'body');
+      assert.deepEqual(f.writes.at(-1), { text: expected });
+    }
+    for (const params of [
+      { platform: 'wechat' }, { platform: 'zhihu' }, { platform: 'sspai', markdown: 'true' },
+      { platform, path: 'article.md' }, { platform: 'wechat', part: 'title', path: 'article.md' },
+      { platform, part: 'all' }, { platform, path: 'template.md' }, { platform, path: 'template.md', part: 'tags' },
+      { platform, path: 'blank.md' }, { platform, upload: 'true' },
+    ]) assert.equal((await f.copy(params)).ok, false, JSON.stringify(params));
+    assert.equal(f.writes.length, 4);
+    assert.equal((await f.copy({ platform, path: 'blank.md', part: 'title' })).ok, true);
+    assert.deepEqual(f.writes.at(-1), { text: 'blank' });
+  } finally { f.unload(); }
+});
+
+test('XHS preview follows property changes, copies and exports the same ordered files without touching sources', async () => {
+  const sources = { '稿件.md': xhsSource, 'a.png': 'A', 'b.png': 'B', 'cover.png': 'Cover' };
+  const f = fixture(sources);
+  f.note.parent = { children: [...f.files.values()] };
+  const preview = new JSDOM('<!doctype html><html><body></body></html>', { url: 'https://obridge.test' });
+  const win = preview.window;
+  let archive, filename;
+  const writes = [];
+  Object.defineProperty(win.navigator, 'clipboard', { value: { writeText: async text => writes.push(text) } });
+  win.URL.createObjectURL = blob => { archive = blob; return 'blob:download'; };
+  win.URL.revokeObjectURL = () => {};
+  win.HTMLAnchorElement.prototype.click = function () { filename = this.download; };
+  usePluginStore.getState().setApp(f.app);
+  useRenderStore.getState().setNote(f.note);
+  const mount = win.document.createElement('div');
+  win.document.body.append(mount);
+  const root = createPreview(mount);
+  const wait = async predicate => {
+    for (let i = 0; i < 100 && !predicate(); i++) await new Promise(resolve => setTimeout(resolve, 5));
+    assert.ok(predicate());
+  };
+  try {
+    await wait(() => buttonNamed(mount, '复制标签'));
+    assert.equal(mount.querySelector('h1').textContent, '测试笔记');
+    assert.equal(mount.querySelector('img').alt, 'cover.png');
+    mount.querySelector('[aria-label="下一张"]').click();
+    await wait(() => mount.querySelector('img').alt === 'b.png');
+    buttonNamed(mount, '复制标题').click();
+    buttonNamed(mount, '复制文案').click();
+    buttonNamed(mount, '复制标签').click();
+    assert.deepEqual(writes, ['测试笔记', '普通正文\n\n第二段 🎈\n\n#标签 #生活', '#标签 #生活']);
+    buttonNamed(mount, '导出配图').click();
+    await wait(() => filename);
+    assert.equal(filename, '稿件-配图.zip');
+    const { ZipReader, BlobReader, TextWriter } = await import('@zip.js/zip.js');
+    const zip = new ZipReader(new BlobReader(archive), { useWebWorkers: false });
+    const entries = await zip.getEntries();
+    assert.deepEqual(entries.map(entry => entry.filename), ['01-cover.png', '02-b.png', '03-a.png']);
+    assert.deepEqual(await Promise.all(entries.map(entry => entry.getData(new TextWriter()))), ['Cover', 'B', 'A']);
+    await zip.close();
+    assert.equal(sources['稿件.md'], xhsSource);
+    sources['稿件.md'] = '---\ntype: zhihu\n---\n# 其他稿件';
+    useRenderStore.getState().triggerRender(f.note);
+    await wait(() => mount.querySelector('h1')?.textContent === '其他稿件');
+    assert.deepEqual(Array.from(mount.querySelectorAll('[role="tab"]'), el => el.textContent), ['公众号', '知乎', '少数派']);
+    assert.equal(buttonNamed(mount, '复制标签'), undefined);
+  } finally { root.unmount(); win.close(); }
 });

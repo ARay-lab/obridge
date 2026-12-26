@@ -39,10 +39,10 @@ export class MarkedParser {
   private footnoteGroup = 0;
   constructor(private app: App, private callback: MDRendererCallback, private expert: ExpertSettings = defaultExpertSettings, private platform?: string) {}
 
-  async parse(markdown: string, note: TFile): Promise<string> {
+  async parse(markdown: string, note: TFile, kind: 'note' | 'fragment' = 'note'): Promise<string> {
     this.elementId = 0;
     this.footnoteGroup = 0;
-    return this.parseNote(stripFrontmatter(markdown), { note, stack: [note.path] });
+    return this.parseNote(kind === 'note' ? stripFrontmatter(markdown) : markdown, { note, stack: [note.path] });
   }
 
   private async parseNote(markdown: string, context: RenderContext): Promise<string> {

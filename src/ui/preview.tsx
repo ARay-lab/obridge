@@ -27,7 +27,6 @@ import { usePluginStore } from "src/store/PluginStore";
 import { Wechat } from "./components/Wechat";
 import { NoteRender } from "./components/NoteRender";
 import { PageLoading } from "./components/Loading";
-import { RedBook } from "./components/RedBook";
 import { DoubleArrowUpIcon, DoubleArrowDownIcon } from "@radix-ui/react-icons"
 import { useEffect, useState } from "react";
 import { requestAnnouncement, Announcement as IAnnouncement } from "src/weixin-api";
@@ -115,7 +114,6 @@ export function Preview() {
               <Tabs.Trigger className={styles.Trigger} value="twitter">𝕏 文章</Tabs.Trigger>
             )
           }
-          <Tabs.Trigger className={styles.Trigger} value="redbook">贴图</Tabs.Trigger>
           <div 
             className={styles.CollapseBtn} 
             data-floating={isCollapsed} 
@@ -141,9 +139,6 @@ export function Preview() {
             </Tabs.Content>
           )
         }
-        <Tabs.Content value="redbook" forceMount className={styles.Content}>
-          <RedBook visible={activeTab === 'redbook'} />
-        </Tabs.Content>
       </Tabs.Root>
     </NotificationProvider>
   );

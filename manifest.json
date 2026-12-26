@@ -1,7 +1,7 @@
 {
   "id": "obridge",
   "name": "OBridge",
-  "version": "0.1.34",
+  "version": "0.1.36",
   "minAppVersion": "1.4.5",
   "description": "本地预览、复制与导出 Obsidian 笔记，为多平台排版提供基础。",
   "author": "OBridge contributors",
