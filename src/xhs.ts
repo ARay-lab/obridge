@@ -45,7 +45,7 @@ export async function parseXhsPost(app: App, note: TFile, source: string, platfo
   }
   const title = typeof platformTitle === 'string' && platformTitle.trim() || note.basename;
   const callback = { note, isWechat: () => false, cacheImage() {}, cacheElement() {} };
-  const body = await new RedBookParser(app, callback).parse(markdown.trim());
+  const body = await new RedBookParser(app, callback).parse(markdown.trim(), 'fragment');
   tags = tags.trim().replace(/\s+/g, ' ');
   if (tags === '#标签1 #标签2 #标签3') tags = '';
   return { title, body, tags, order };

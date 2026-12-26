@@ -1753,6 +1753,20 @@ test('XHS uses the studio order, skips duplicates and missing images, and keeps 
   assert.deepEqual(ambiguous.images, gallery.images.slice(1));
 });
 
+test('XHS preview and CLI keep the first paragraph between horizontal rules', async () => {
+  for (const tail of ['', '\n\n尾段']) {
+    const source = '---\ntype: xhs\nprivate: hidden\n---\n# 正文文案\n\n---\n\n首段\n\n---' + tail;
+    const f = await cliFixture({ 'post.md': source });
+    try {
+      const post = await core.parseXhsPost(f.app, f.note, source);
+      assert.equal(post.body, '首段' + tail);
+      const result = await f.copy({ platform: 'redbook', part: 'body' });
+      assert.ok(result.ok, result.error);
+      assert.deepEqual(f.writes.at(-1), { text: '首段' + tail });
+    } finally { f.unload(); }
+  }
+});
+
 test('XHS agent copies only the requested part, rejects mismatched platforms and never copies the blank template', async () => {
   const draft = xhsSource.replace('普通正文\n\n第二段 🎈', '').replace('#标签 #生活', '#标签1 #标签2 #标签3');
   const f = await cliFixture({

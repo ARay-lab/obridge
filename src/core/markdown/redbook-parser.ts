@@ -6,9 +6,9 @@ import type { MDRendererCallback } from './extension';
 export class RedBookParser {
   private parser: MarkedParser;
   constructor(_app: App, private callback: MDRendererCallback) { this.parser = new MarkedParser(_app, callback); }
-  async parse(source: string): Promise<string> {
+  async parse(source: string, kind: 'note' | 'fragment' = 'note'): Promise<string> {
     if (!this.callback.note) throw new Error('请先打开 Markdown 笔记。');
-    const html = await this.parser.parse(source, this.callback.note);
+    const html = await this.parser.parse(source, this.callback.note, kind);
     const root = document.createElement('div');
     // The caller displays text only. Do not attach parsed note HTML to the document.
     const parsed = new DOMParser().parseFromString(html, 'text/html');
