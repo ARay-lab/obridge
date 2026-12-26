@@ -21,6 +21,7 @@
  */
 
 import { Plugin, Notice, TFile } from 'obsidian';
+import { registerCopyCli } from './copy-cli';
 import { NotePreviewModal } from './note-preview-modal';
 import { NMPSettings } from './settings';
 import { OBridgeSettingTab } from './obridge-setting-tab';
@@ -48,6 +49,7 @@ export default class OBridgePlugin extends Plugin {
     await this.loadSettings();
     await this.assetsManager.loadAssets();
     usePluginStore.getState().setResourceLoaded(true);
+    registerCopyCli(this);
     this.addRibbonIcon('clipboard-paste', 'OBridge 本地预览', () => { void this.activateView(); });
     this.addCommand({ id: 'open-preview', name: '打开预览弹窗', callback: () => { void this.activateView(); } });
     this.addCommand({ id: 'insert-local-widget', name: '插入本地样式小部件', callback: () => this.openWidgets() });

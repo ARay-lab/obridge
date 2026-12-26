@@ -6,9 +6,8 @@ export { RedBookParser } from '../src/core/markdown/redbook-parser';
 export { WorkflowDataManager } from '../src/core/WorkflowManager';
 export { NMPSettings } from '../src/settings';
 export { default as OBridgePlugin } from '../src/main';
-export { requests, TFile, WorkspaceWindow, MarkdownRenderer, mermaidHost } from './obsidian-stub.mjs';
+export { clipboard, requests, TFile, WorkspaceWindow, MarkdownRenderer, mermaidHost } from './obsidian-stub.mjs';
 export { captureDiagram, rasterSize } from '../src/diagram-snapshot';
-export { separatorOffsets, avoidImageSplit } from '../src/card-pagination';
 export { LocalRender } from '../src/local-render';
 export { createPreview } from '../src/ui/local-preview';
 export { usePluginStore } from '../src/store/PluginStore';
@@ -26,3 +25,4 @@ export { CustomWidgetManager } from '../src/custom-widget-manager';
 export { cleanPlatformContent } from '../src/platform-preview';
 
 export { filterWechatOnlyContent } from '../src/core/markdown/platform-content';
+export { xhsGallery, parseXhsPost, xhsText } from '../src/xhs';

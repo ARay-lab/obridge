@@ -1,3 +1,12 @@
+import { parseYaml } from 'obsidian';
+
+export function noteProperties(source: string): Record<string, unknown> {
+  const frontmatter = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(source);
+  const metadata = frontmatter ? parseYaml(frontmatter[1]) : {};
+  if (metadata !== null && (typeof metadata !== 'object' || Array.isArray(metadata))) throw new Error('文档属性必须是 YAML 映射。');
+  return metadata ?? {};
+}
+
 /** Remove only a complete YAML frontmatter block at the start of a note. */
 export function stripFrontmatter(source: string): string {
   return source.replace(/^\uFEFF?---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, '');

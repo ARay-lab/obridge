@@ -1,7 +1,8 @@
 /* Preview chrome only. Article styles below retain the platform reference widths. */
 .Root { height: 100%; min-height: 0; overflow: hidden; color: var(--text-normal); display: flex; flex-direction: column; container-type: inline-size; }
 .Header { display: flex; align-items: center; gap: 12px; min-height: 60px; flex-shrink: 0; padding: 8px 4px 14px; border-bottom: 1px solid var(--background-modifier-border); }
-.NoteTitle { min-width: 48px; max-width: 150px; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; color: var(--text-normal); }
+.NoteTitle { max-width: 150px; }
+.NoteTitle, .PostTitle { min-width: 48px; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; color: var(--text-normal); }
 .HeaderActions { display: flex; gap: 4px; margin-left: auto; padding-left: 8px; border-left: 1px solid var(--background-modifier-border); flex-shrink: 0; }
 .Root .IconButton, .Root .TextButton { display: inline-flex; align-items: center; justify-content: center; height: 32px; min-width: 32px; padding: 6px; border: 1px solid transparent; border-radius: 8px; color: var(--text-muted); background: transparent; box-shadow: none; cursor: pointer; transition: background-color 140ms ease, color 140ms ease; }
 .Root .IconButton[aria-pressed="true"] { color: var(--text-accent); background: var(--background-secondary); border-color: var(--background-modifier-border); }
@@ -13,9 +14,6 @@
 .Root .Toolbar select { width: 104px; max-width: 14vw; height: 32px; padding: 0 24px 0 10px; border: 1px solid var(--background-modifier-border); border-radius: 7px; background-color: var(--background-primary); color: var(--text-normal); box-shadow: 0 1px 2px var(--background-modifier-box-shadow); font-size: 12px; cursor: pointer; }
 .Root .Toolbar select:hover { border-color: var(--background-modifier-border-hover); }
 .CheckboxLabel input { margin: 0; accent-color: var(--interactive-accent); }
-.ModeSwitch { display: inline-flex; flex-shrink: 0; gap: 2px; padding: 3px; background: var(--background-secondary); border: 1px solid var(--background-modifier-border); border-radius: 8px; }
-.Root .ModeSwitch button { min-height: 26px; padding: 3px 8px; box-shadow: none; border: 0; border-radius: 5px; background: transparent; color: var(--text-muted); font-size: 11px; white-space: nowrap; cursor: pointer; }
-.Root .ModeSwitch button[aria-pressed="true"] { color: var(--text-normal); background: var(--background-primary); box-shadow: 0 1px 3px var(--background-modifier-box-shadow); }
 .Workspace { display: flex; flex: 1; min-height: 0; padding-top: 14px; }
 .PlatformBar { width: 76px; flex-shrink: 0; padding: 0 10px 0 0; }
 .Tabs { display: flex; flex-direction: column; gap: 6px; }
@@ -81,14 +79,6 @@
 .Article[data-platform="wechat"] { max-width: 709px; }
 .Article[data-platform="zhihu"] { max-width: 686px; }
 .Article img { max-width: 100%; }
-.Cards { flex: 1; min-height: 580px; }
-.Text { padding: 20px; margin: 0; white-space: pre-wrap; word-break: break-word; line-height: 1.8; font-family: inherit; }
-
-.CardTools { display: inline-flex; }
-.Root .CardTools button { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 6px; border: 0; border-radius: 8px; background: transparent; color: var(--text-muted); box-shadow: none; cursor: pointer; }
-.Root .CardTools button:hover, .Root .CardTools button[aria-expanded="true"] { color: var(--text-normal); background: var(--background-modifier-hover); }
-.CardTools svg { width: 16px; height: 16px; }
-
 .UploadProgress {
   display: flex;
   align-items: center;
@@ -102,6 +92,3 @@
 }
 .UploadProgress { flex-wrap: wrap; max-width: 230px; }
 .UploadProgress button { min-height: 28px; }
-
-/* Sibling of Viewport: article scrolling cannot move this layer. */
-.SettingsLayer { position: absolute; inset: 0; z-index: 10; pointer-events: none; overflow: hidden; }

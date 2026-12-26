@@ -70,3 +70,9 @@ export function sanitizeHTMLToDom(html) {
 
 export const mermaidHost = { handler: async () => ({ svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 120"><text>图表</text></svg>' }) };
 export async function loadMermaid() { return { render: (...args) => mermaidHost.handler(...args) }; }
+
+// Electron clipboard is independent from the focused preview window's navigator.
+export const clipboard = {
+  writes: [],
+  write(data) { this.writes.push(data); },
+};
